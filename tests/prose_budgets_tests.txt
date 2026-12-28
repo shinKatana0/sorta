@@ -63,6 +63,7 @@ tests/test_events_trip_merge_coords.py               47
 tests/test_every_slice_behaves_the_same.py           97
 tests/test_every_slice_shows_a_grid.py               83
 tests/test_every_slice_shows_more.py                 61
+tests/test_exchange_contract.py                     1
 tests/test_exif_flags.py                             26
 tests/test_exif_parallel.py                          68
 tests/test_face_sharpness.py                         95
@@ -102,6 +103,7 @@ tests/test_indexer_excludes.py                       18
 tests/test_indexer_parallel_exif.py                  10
 tests/test_indexer_refresh.py                        16
 tests/test_installed_copy_finds_its_exiftool.py      114
+tests/test_installer_examples.py                     1
 tests/test_installer_tiers.py                        32
 tests/test_interface_names_the_missing_tier.py       103
 tests/test_junk.py                                   194
@@ -226,6 +228,7 @@ tests/test_ui_cluster_progress.py                    20
 tests/test_ui_clusters.py                            4
 tests/test_ui_dupes.py                               26
 tests/test_ui_env.py                                 31
+tests/test_ui_exchange_frontend.py                    1
 tests/test_ui_face_slices.py                         48
 tests/test_ui_filmstrip.py                           24
 tests/test_ui_folder_lang.py                         13
@@ -278,3 +281,5 @@ tests/test_vlm_master_switch.py                      88
 tests/test_vlm_phase_names.py                        73
 tests/test_worker_ceilings.py                        42
 tests/waiting.py                                     48
+tests/test_exchange.py  1
+tests/test_ui_exchange.py  1

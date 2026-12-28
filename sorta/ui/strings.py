@@ -3540,3 +3540,156 @@ def _browse_strings(platform: str = sys.platform) -> dict[str, dict[str, str]]:
 
 
 _UI_STRINGS.update(_browse_strings())
+
+_UI_STRINGS.update({
+    "exchange_export_selection": {
+        "en": "Export selection to GeoStack", "ru": "Экспортировать выбранное в GeoStack",
+        "ja": "選択した写真を GeoStack にエクスポート"},
+    "exchange_selection_hint": {
+        "en": "Only the selected photographs are exported. Originals are not changed. Open the resulting ZIP in GeoStack.",
+        "ru": "Будут экспортированы только выбранные фотографии. Оригиналы не изменяются. Откройте полученный ZIP в GeoStack.",
+        "ja": "選択した写真だけをエクスポートします。元のファイルは変更しません。作成した ZIP を GeoStack で開いてください。"},
+    "exchange_refresh_required": {
+        "en": "Refresh this list and select the photographs again before exporting.",
+        "ru": "Обновите список и выберите фотографии заново перед экспортом.",
+        "ja": "エクスポートする前に一覧を更新し、写真を選び直してください。"},
+    "exchange_profile": {"en": "Collection type", "ru": "Тип коллекции", "ja": "コレクションの種類"},
+    "exchange_references": {"en": "Windows · original references", "ru": "Windows · ссылки на оригиналы", "ja": "Windows · オリジナルを参照"},
+    "exchange_portable": {"en": "Portable · offline previews", "ru": "Переносная · офлайн-превью", "ja": "ポータブル · オフラインプレビュー"},
+    "exchange_large": {"en": "Large portable collection (.gscollection)", "ru": "Большая переносная коллекция (.gscollection)", "ja": "大容量ポータブルコレクション (.gscollection)"},
+    "exchange_select_person": {"en": "Select all photos for this person", "ru": "Выбрать все фото этого человека", "ja": "この人物の写真をすべて選択"},
+    "exchange_large_estimate": {"en": "Estimated {size} MiB. Actual size depends on photo detail and how many previews are available.", "ru": "Около {size} МиБ. Размер зависит от детализации фото и числа доступных превью.", "ja": "推定 {size} MiB。実際のサイズは写真の細部と利用可能なプレビュー数によって異なります。"},
+    "exchange_duration_estimate": {"en": "Balanced reference run · about {cold} min generating previews or {warm} min reusing them.", "ru": "Оценка для сбалансированного качества · около {cold} мин на создание превью или {warm} мин при повторном использовании.", "ja": "バランス画質の参考値 · プレビュー生成は約 {cold} 分、再利用は約 {warm} 分。"},
+    "exchange_free": {"en": "Destination free space · {size} GiB", "ru": "Свободно в папке назначения · {size} ГиБ", "ja": "保存先の空き容量 · {size} GiB"},
+    "exchange_storage": {"en": "Free up space or choose a destination with more free space, then try again.", "ru": "Освободите место или выберите другой диск и повторите экспорт.", "ja": "空き容量を増やすか、空き容量の多い保存先を選んで再試行してください。"},
+    "exchange_cache": {"en": "Reusable previews · {n} cached · {size} MiB on disk", "ru": "Кэш превью · {n} шт. · {size} МиБ на диске", "ja": "再利用できるプレビュー · {n} 件 · ディスク使用量 {size} MiB"},
+    "exchange_cache_clear": {"en": "Clear preview cache", "ru": "Очистить кэш превью", "ja": "プレビューキャッシュを消去"},
+    "exchange_cache_error": {"en": "The preview cache is unavailable.", "ru": "Кэш превью недоступен.", "ja": "プレビューキャッシュにアクセスできません。"},
+    "exchange_large_result": {"en": "{people} people · {events} events · {gps} with GPS · {no_gps} without GPS · {hits} previews reused.",
+                              "ru": "Людей: {people} · событий: {events} · с GPS: {gps} · без GPS: {no_gps} · из кэша: {hits}.",
+                              "ja": "人物 {people} 人 · イベント {events} 件 · GPS あり {gps} 件 · GPS なし {no_gps} 件 · 再利用したプレビュー {hits} 件。"},
+    "exchange_quality": {"en": "Preview quality", "ru": "Качество превью", "ja": "プレビューの画質"},
+    "exchange_compact": {"en": "Compact · 1024 px", "ru": "Компактное · 1024 пикс.", "ja": "コンパクト · 1024 px"},
+    "exchange_balanced": {"en": "Balanced · 1920 px", "ru": "Сбалансированное · 1920 пикс.", "ja": "バランス · 1920 px"},
+    "exchange_high": {"en": "High quality · 2048 px", "ru": "Высокое · 2048 пикс.", "ja": "高画質 · 2048 px"},
+    "exchange_estimate": {
+        "en": "Estimated {size} MiB. Limit: 64 MiB per ZIP. Original files stay on this PC.",
+        "ru": "Примерно {size} МиБ. Лимит ZIP: 64 МиБ. Оригиналы остаются на этом компьютере.",
+        "ja": "推定 {size} MiB。ZIP の上限は 64 MiB です。オリジナルはこの PC に残ります。"},
+    "exchange_limit": {
+        "en": "Package is too large. Try Compact quality or select fewer items.",
+        "ru": "Пакет слишком велик. Выберите компактное качество или меньше файлов.",
+        "ja": "パッケージが大きすぎます。コンパクト画質か、より少ない項目を選択してください。"},
+    "exchange_profile_conflict": {
+        "en": "Choose a collection of the same type or create a new one.",
+        "ru": "Выберите коллекцию того же типа или создайте новую.",
+        "ja": "同じ種類のコレクションを選択するか、新しく作成してください。"},
+    "exchange_no_previews": {
+        "en": "No preview could be created. Select an accessible, supported original.",
+        "ru": "Не удалось создать ни одного превью. Выберите доступный оригинал поддерживаемого формата.",
+        "ja": "プレビューを作成できませんでした。読み取れる対応形式のオリジナルを選択してください。"},
+    "exchange_output_exists": {
+        "en": "Choose a new ZIP path or this portable collection’s previous export.",
+        "ru": "Выберите новый путь ZIP или предыдущий экспорт этой переносной коллекции.",
+        "ja": "新しい ZIP のパスか、このポータブルコレクションの以前の書き出し先を選択してください。"},
+    "exchange_phase_previews": {"en": "Creating previews", "ru": "Создание превью", "ja": "プレビューを作成中"},
+    "exchange_breakdown": {"en": "{photos} photos · {videos} videos", "ru": "Фото: {photos} · Видео: {videos}", "ja": "写真 {photos} 件・動画 {videos} 件"},
+    "exchange_preview_result": {
+        "en": "{n} previews; {missing} items without a preview.",
+        "ru": "Превью: {n}; файлов без превью: {missing}.",
+        "ja": "プレビュー {n} 件、プレビューなし {missing} 件。"},
+    "exchange_missing_details": {"en": "Items without previews", "ru": "Файлы без превью", "ja": "プレビューのない項目"},
+    "exchange_missing_unavailable": {"en": "Original unavailable", "ru": "Оригинал недоступен", "ja": "オリジナルにアクセスできません"},
+    "exchange_missing_decode": {"en": "Preview unavailable", "ru": "Превью недоступно", "ja": "プレビューを表示できません"},
+    "exchange_missing_source_limit": {"en": "Original exceeds preview input limit", "ru": "Оригинал превышает лимит для создания превью", "ja": "オリジナルがプレビュー入力の上限を超えています"},
+    "exchange_collection": {
+        "en": "Collection", "ru": "Коллекция", "ja": "コレクション"},
+    "exchange_new_collection": {
+        "en": "Create a separate collection", "ru": "Создать отдельную коллекцию", "ja": "別のコレクションを作成"},
+    "exchange_title": {
+        "en": "Collection name", "ru": "Название коллекции", "ja": "コレクション名"},
+    "exchange_output": {
+        "en": "Output ZIP file", "ru": "Выходной ZIP-файл", "ja": "出力 ZIP ファイル"},
+    "exchange_output_placeholder": {
+        "en": "Full path to the output .zip file", "ru": "Полный путь к выходному файлу .zip", "ja": "出力する .zip ファイルのフルパス"},
+    "exchange_close": {
+        "en": "Close", "ru": "Закрыть", "ja": "閉じる"},
+    "exchange_cancel": {
+        "en": "Cancel export", "ru": "Отменить экспорт", "ja": "エクスポートをキャンセル"},
+    "exchange_export": {
+        "en": "Export selected", "ru": "Экспортировать выбранное", "ja": "選択した写真をエクスポート"},
+    "exchange_selected_count": {
+        "en": "Selected photographs: {n}", "ru": "Выбрано фотографий: {n}", "ja": "選択した写真: {n}"},
+    "exchange_completed": {
+        "en": "Exported {n} photographs, revision {revision}. Open in GeoStack: {output}",
+        "ru": "Экспортировано фотографий: {n}, редакция {revision}. Откройте в GeoStack: {output}",
+        "ja": "{n} 枚の写真をエクスポートしました。リビジョン {revision}。GeoStack で開く: {output}"},
+    "exchange_stale": {
+        "en": "The selection changed in the index. Nothing was exported. Refresh the list and select again.",
+        "ru": "Выбранные данные в индексе изменились. Ничего не экспортировано. Обновите список и выберите заново.",
+        "ja": "インデックスの選択内容が変わりました。エクスポートは行いませんでした。一覧を更新し、選び直してください。"},
+    "exchange_forbidden": {
+        "en": "At least one selected photograph cannot be exported under the current privacy rules. Nothing was exported.",
+        "ru": "Как минимум одну выбранную фотографию нельзя экспортировать по текущим правилам конфиденциальности. Ничего не экспортировано.",
+        "ja": "現在のプライバシー設定では、選択した写真の一部をエクスポートできません。何もエクスポートしていません。"},
+    "exchange_changed": {
+        "en": "A selected original changed during export. Nothing was published. Refresh the index and select again.",
+        "ru": "Выбранный оригинал изменился во время экспорта. Пакет не опубликован. Обновите индекс и выберите заново.",
+        "ja": "エクスポート中に選択した元のファイルが変わりました。パッケージは保存していません。インデックスを更新し、選び直してください。"},
+    "exchange_cancelled": {
+        "en": "Export cancelled. The previous package remains usable.",
+        "ru": "Экспорт отменён. Предыдущий пакет остался доступен.",
+        "ja": "エクスポートをキャンセルしました。以前のパッケージは引き続き利用できます。"},
+    "exchange_busy": {
+        "en": "Another operation is running. Try again after it finishes.",
+        "ru": "Выполняется другая операция. Повторите после её завершения.",
+        "ja": "別の処理を実行中です。完了後にもう一度お試しください。"},
+    "exchange_failed": {
+        "en": "Export could not be completed. Check the output path and refresh the selection.",
+        "ru": "Не удалось завершить экспорт. Проверьте выходной путь и обновите выбор.",
+        "ja": "エクスポートを完了できませんでした。出力先のパスを確認し、選択内容を更新してください。"},
+    "exchange_working": {
+        "en": "Preparing export…", "ru": "Подготовка экспорта…", "ja": "エクスポートの準備中…"},
+    "exchange_connection_error": {
+        "en": "Cannot reach Sorta. Reconnecting to check the export status…",
+        "ru": "Нет связи с Sorta. Повторное подключение для проверки экспорта…",
+        "ja": "Sorta に接続できません。エクスポート状況を確認するため再接続中…"},
+    "exchange_output_required": {
+        "en": "Enter a collection name and a full output ZIP path.",
+        "ru": "Введите название коллекции и полный путь к выходному ZIP-файлу.",
+        "ja": "コレクション名と出力 ZIP ファイルのフルパスを入力してください。"},
+    "exchange_phase_capturing": {
+        "en": "Reading selected metadata…", "ru": "Чтение выбранных данных…", "ja": "選択したメタデータを読み込み中…"},
+    "exchange_phase_hashing": {
+        "en": "Verifying selected originals…", "ru": "Проверка выбранных оригиналов…", "ja": "選択した元のファイルを検証中…"},
+    "exchange_phase_writing": {
+        "en": "Writing package…", "ru": "Запись пакета…", "ja": "パッケージを書き込み中…"},
+    "exchange_phase_validating": {
+        "en": "Validating package…", "ru": "Проверка пакета…", "ja": "パッケージを検証中…"},
+    "exchange_phase_publishing": {
+        "en": "Publishing package…", "ru": "Сохранение пакета…", "ja": "パッケージを保存中…"},
+    "exchange_recovery": {
+        "en": "The package was published. Export history will be reconciled before the next export.",
+        "ru": "Пакет сохранён. История экспорта будет восстановлена перед следующим экспортом.",
+        "ja": "パッケージは保存されました。次のエクスポート前に履歴を復元します。"},
+})
+
+_UI_STRINGS.update({
+    "fault_CANCELLED": dict(_UI_STRINGS["exchange_cancelled"]),
+    "fault_E_BUSY": dict(_UI_STRINGS["exchange_busy"]),
+    "fault_E_COLLECTION": dict(_UI_STRINGS["exchange_failed"]),
+    "fault_E_HASH_ALGORITHM": dict(_UI_STRINGS["exchange_failed"]),
+    "fault_E_INTEGRITY": dict(_UI_STRINGS["exchange_failed"]),
+    "fault_E_LIMIT": dict(_UI_STRINGS["exchange_failed"]),
+    "fault_E_LOCATOR": dict(_UI_STRINGS["exchange_failed"]),
+    "fault_E_METADATA": dict(_UI_STRINGS["exchange_failed"]),
+    "fault_E_NO_PREVIEWS": dict(_UI_STRINGS["exchange_no_previews"]),
+    "fault_E_OUTPUT": dict(_UI_STRINGS["exchange_failed"]),
+    "fault_E_STORAGE": dict(_UI_STRINGS["exchange_storage"]),
+    "fault_E_OUTPUT_EXISTS": dict(_UI_STRINGS["exchange_output_exists"]),
+    "fault_E_PROFILE": dict(_UI_STRINGS["exchange_profile_conflict"]),
+    "fault_REFUSE_CHANGED_CONTENT": dict(_UI_STRINGS["exchange_changed"]),
+    "fault_REFUSE_FORBIDDEN": dict(_UI_STRINGS["exchange_forbidden"]),
+    "fault_REFUSE_SELECTION": dict(_UI_STRINGS["exchange_refresh_required"]),
+    "fault_REFUSE_STALE": dict(_UI_STRINGS["exchange_stale"]),
+})

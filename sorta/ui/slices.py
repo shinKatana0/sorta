@@ -5,6 +5,8 @@ hardlinks, free to make and to drop — which is what keeps them out of `layout`
 """
 from __future__ import annotations
 
+from ..exchange import ExchangeError, attach_tokens, selected_rows, tokens_for
+
 import dataclasses
 import sqlite3
 import threading
@@ -200,6 +202,7 @@ def _junk_payload(db_path: Path, cfg: Config, bucket: str | None,
     promises, so the caption promises one exactly where there is one.
     """
     conn = _connect(db_path)
+    conn.execute("BEGIN")
     try:
         counts = conn.execute(
             """SELECT mc.verdict AS verdict, COUNT(*) AS n
@@ -231,6 +234,7 @@ def _junk_payload(db_path: Path, cfg: Config, bucket: str | None,
         # caption names the city the frame goes back to and not the service folder it is
         # sitting in right now.
         dests = _destinations_for(cfg, conn, rows, "photo")
+        exchange_tokens = tokens_for(conn, [int(r["id"]) for r in rows])
     finally:
         conn.close()
     marks = _overrides_map(db_path) if rows else {}
@@ -253,9 +257,9 @@ def _junk_payload(db_path: Path, cfg: Config, bucket: str | None,
         "offset": offset,
         "limit": limit,
         "items": [
-            _junk_item_to_json(
+            {**_junk_item_to_json(
                 r, (marks.get(int(r["id"])) or ("", None))[0] == "photo", sensitive,
-                dests.get(int(r["id"])))
+                dests.get(int(r["id"]))), "exchange_token": exchange_tokens.get(int(r["id"]))}
             for r in rows
         ],
     }
@@ -349,6 +353,7 @@ def _animals_payload(db_path: Path, cfg: Config, offset: int, limit: int) -> dic
     """
     population = _animals_population(cfg)
     conn = _connect(db_path)
+    conn.execute("BEGIN")
     try:
         total = conn.execute(
             f"SELECT COUNT(*) {_ANIMALS_JOIN} WHERE {population}").fetchone()[0]
@@ -361,11 +366,12 @@ def _animals_payload(db_path: Path, cfg: Config, offset: int, limit: int) -> dic
         # F174: no assumed correction — the mark changes a membership and not a route,
         # so where the frame lies now is where it will lie after it.
         dests = _destinations_for(cfg, conn, rows)
+        exchange_tokens = tokens_for(conn, [int(r["id"]) for r in rows])
     finally:
         conn.close()
     return {
         "animals": int(animals),
-        **_page_payload([_animal_item_to_json(r, dests.get(int(r["id"])))
+        **_page_payload([{**_animal_item_to_json(r, dests.get(int(r["id"]))), "exchange_token": exchange_tokens.get(int(r["id"]))}
                          for r in rows],
                         total=int(total), offset=offset, limit=limit),
     }
@@ -519,6 +525,7 @@ def _face_slices_payload(cfg: Config, db_path: Path, slice_: str, offset: int,
     index order is stable, which is what paging needs.
     """
     conn = _connect(db_path)
+    conn.execute("BEGIN")
     try:
         ran = faces_stage_ran(conn)
         counts: dict[str, int | None] = {name: None for name in FACE_SLICES}
@@ -535,7 +542,7 @@ def _face_slices_payload(cfg: Config, db_path: Path, slice_: str, offset: int,
                     {_FACE_FROM} WHERE {where}
                     ORDER BY f.id LIMIT ? OFFSET ?""",
                 [*params, limit, offset]).fetchall()
-            items = [_face_item_to_json(r, sensitive) for r in rows]
+            items = attach_tokens(conn, [_face_item_to_json(r, sensitive) for r in rows])
     finally:
         conn.close()
     return {
@@ -817,8 +824,8 @@ def _search_items(conn: sqlite3.Connection, hits: Sequence[tuple[int, float]],
         marks = ",".join("?" * len(part))
         rows.update({int(r["id"]): r for r in conn.execute(
             _SEARCH_ROWS_SQL.format(marks=marks), tuple(part))})
-    return [_search_item_to_json(rows[fid], score, sensitive, scored)
-            for fid, score in hits if fid in rows]
+    return attach_tokens(conn, [_search_item_to_json(rows[fid], score, sensitive, scored)
+            for fid, score in hits if fid in rows])
 
 
 # --- F189: the search line answers a NAME with the person ------------------------------
@@ -856,6 +863,29 @@ def _person_payload(conn: sqlite3.Connection, cfg: Config, label: str, offset: i
     }
 
 
+def _person_exchange_selection(cfg: Config, db_path: Path, text: str) -> list[dict]:
+    from ..large_collection import MAX_RECORDS
+
+    conn = _connect(db_path)
+    try:
+        conn.execute("BEGIN")
+        person = match_person(conn, text)
+        if person is None:
+            raise ExchangeError("Person selection changed", "REFUSE_SELECTION")
+        page = person_page(conn, person, limit=MAX_RECORDS + 1)
+        if page.total > MAX_RECORDS:
+            raise ExchangeError("Person selection exceeds the portable limit", "E_LIMIT")
+        ids = [file_id for file_id, _ in page.hits]
+        if not ids:
+            return []
+        tokens = tokens_for(conn, ids)
+        selection = [{"row_id": str(file_id), "token": tokens.get(file_id)} for file_id in ids]
+        rows = selected_rows(conn, selection, set(cfg.vlm.exclude_classes), MAX_RECORDS)
+        return [{**item, "video": row["media_type"] == "video"} for item, row in zip(selection, rows)]
+    finally:
+        conn.close()
+
+
 def _search_payload(cfg: Config, db_path: Path, text: str, offset: int, limit: int,
                     encoder: TextEncoder | None = None, words: bool = False) -> dict:
     """`GET /api/search` — the state of the index always, a page of the ranking when
@@ -876,6 +906,7 @@ def _search_payload(cfg: Config, db_path: Path, text: str, offset: int, limit: i
     the word search away.
     """
     conn = _connect(db_path)
+    conn.execute("BEGIN")
     try:
         model = search_index_model(cfg)  # F141: the search model, not the classifier's
         payload = _search_index_state(conn, model)
@@ -978,6 +1009,7 @@ def _saved_slices_payload(cfg: Config, db_path: Path, name: str | None, offset: 
     # The LIVE config, in the file's own order — that order is the order of the pins.
     slices = cfg.features.saved_slices
     conn = _connect(db_path)
+    conn.execute("BEGIN")
     try:
         model = search_index_model(cfg)
         current = _saved_slice_by_name(cfg, name) if name else None

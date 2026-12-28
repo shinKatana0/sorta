@@ -200,12 +200,12 @@ def main() -> int:
     args = ap.parse_args()
 
     if any(w < 1 for w in args.workers):
-        raise SystemExit("--workers: потоков не меньше одного")
+        raise SystemExit("--workers: expected at least one worker")
 
     cfg = load_config(args.config)
     jobs = sample_jobs(str(cfg.database), args.sample, args.seed)
     if not jobs:
-        raise SystemExit("нет подходящих кадров в индексе — нечего мерить")
+        raise SystemExit("No eligible frames in the index")
     grid = sorted(dict.fromkeys(args.workers))
     default = junk.resolve_ocr_workers(cfg.raw)
     print(f"выборка: {len(jobs)} кадров (канонические фото без лиц)")

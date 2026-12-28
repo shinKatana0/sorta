@@ -581,8 +581,7 @@ def load_cache(path: Path) -> list[Frame]:
     """A cache of another version is an error, not a silently wrong table."""
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("version") != CACHE_VERSION:
-        raise SystemExit(f"{path}: кэш версии {data.get('version')}, ожидается "
-                         f"{CACHE_VERSION} — перемерить с --refresh")
+        raise SystemExit(f"{path}: cache version {data.get('version')}, expected {CACHE_VERSION}. Run again with --refresh")
     return [Frame(int(fid), pet, float(score),
                   None if sharp is None else float(sharp), float(subject),
                   face_sharpness=None if face is None else float(face))
@@ -678,7 +677,7 @@ def main() -> None:
     else:
         rows = sample_rows(str(cfg.database), args.sample, args.seed)
         if not rows:
-            raise SystemExit("нет подходящих файлов в индексе — нечего мерить")
+            raise SystemExit("No eligible files in the index")
         if len(rows) < MIN_SAMPLE:
             print(f"ВНИМАНИЕ: кадров всего {len(rows)}, меньше {MIN_SAMPLE} — "
                   f"по такой выборке порог не выбирают")

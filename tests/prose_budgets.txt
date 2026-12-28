@@ -80,3 +80,8 @@ sorta/ui/strings.py   523   # F248 +4: why a refusal with no exception class beh
                             # F244 +4: the strings of the move offer
 sorta/weights.py      76
 sorta/wizard.py       408
+sorta/exchange.py  3  # Count archive headers as well as payloads for the v1 bound.
+sorta/large_collection.py  1
+sorta/portable_cache.py  1
+sorta/portable_preview.py  3
+sorta/ui/exchange.py  1

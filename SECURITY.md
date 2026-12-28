@@ -66,3 +66,14 @@ acknowledge reports promptly and coordinate a fix and disclosure.
 This project is a local tool with no server component beyond the opt‑in localhost web
 app. There is no user account system, telemetry, or remote data storage in Sorta
 itself.
+
+Before publishing, use a clean checkout with Pillow and Gitleaks installed.
+Run `python scripts/review_publication.py BASE VERSION LICENSES.json` with the
+last public commit, proposed version and independently checked license hashes.
+Keep identity terms in a private file outside the checkout (`--identity-file`).
+Review each finding by line against localized resources, fixtures and upstream
+attribution. Compare translations, commands, anchors and screenshots manually.
+Scan the full proposed history and extracted packages with Gitleaks using
+`--redact=100`. Check taggers, CI logs, native licenses and corresponding
+sources. Run `python scripts/verify_release.py ASSETS MANIFEST` on the exact
+upload set and again on fresh downloads. Keep reports private.

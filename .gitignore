@@ -17,6 +17,9 @@
 !/CONTRIBUTING.md
 !/LICENSE
 !/NOTICE
+!/REFERENCE.en.md
+!/REFERENCE.ru.md
+!/REFERENCE.ja.md
 !/README.md
 !/README.ja.md
 !/README.ru.md
@@ -41,6 +44,8 @@
 !/docs/DECISIONS.md
 !/docs/assets/
 !/docs/guide/
+!/docs/integration/
+!/docs/integration/v1/SPEC.md
 
 # 4) build artifacts & local outputs, even inside allow-listed directories
 __pycache__/
@@ -62,3 +67,7 @@ report_output/
 
 # F219: per-run pytest output of scripts/measure_gate_workers.py
 .measure/
+
+# B1 ships the sealed contract, not local .NET probe build outputs.
+/docs/integration/v1/dotnet/bin/
+/docs/integration/v1/dotnet/obj/

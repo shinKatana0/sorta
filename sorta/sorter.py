@@ -1260,8 +1260,8 @@ document.getElementById('sorta-top').addEventListener('click', function () {{
   window.scrollTo({{ top: 0, behavior: 'smooth' }});
 }});
 function sortaSort(th) {{
-  // F24: сортировка только СВОЕЙ таблицы — находим её от кликнутого <th>
-  // (this), а не через глобальный querySelectorAll по документу.
+  // Sort only the table containing the selected header.
+  // Other tables in the report keep their current order.
   var table = th.closest('table');
   var tbody = table.querySelector('tbody');
   var headCells = th.parentNode.children;

@@ -788,15 +788,15 @@ def read_sheet(path: str) -> dict[str, Choice]:
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except OSError as exc:
-        raise SystemExit(f"{path}: файл разметки не читается ({exc})") from None
+        raise SystemExit(f"{path}: cannot read labels ({exc})") from None
     except ValueError as exc:
-        raise SystemExit(f"{path}: это не JSON ({exc})") from None
+        raise SystemExit(f"{path}: invalid JSON ({exc})") from None
     if not isinstance(raw, dict):
-        raise SystemExit(f"{path}: ожидается отображение «ключ группы -> выбор»")
+        raise SystemExit(f"{path}: expected a group-to-choice mapping")
     out: dict[str, Choice] = {}
     for key, value in raw.items():
         if not isinstance(value, dict) or not isinstance(value.get("frames"), list):
-            raise SystemExit(f"{path}: у группы «{key}» нет списка `frames`")
+            raise SystemExit(f"{path}: missing frames list for group {key}")
         choice = value.get("choice")
         if choice is None:
             continue
@@ -806,14 +806,12 @@ def read_sheet(path: str) -> dict[str, Choice]:
         try:
             chosen = int(choice)
         except (TypeError, ValueError):
-            raise SystemExit(f"{path}: выбор «{choice}» в группе «{key}» — не id кадра "
-                             f"и не «{CHOICE_SAME}»") from None
+            raise SystemExit(f"{path}: choice {choice} in group {key} must be a frame ID or {CHOICE_SAME}") from None
         if chosen not in [int(i) for i in value["frames"]]:
-            raise SystemExit(f"{path}: кадра {chosen} нет в группе «{key}» — лист и "
-                             f"индекс разошлись, разметку надо переснять")
+            raise SystemExit(f"{path}: frame {chosen} is missing from group {key}. Regenerate labels for this index")
         out[str(key)] = chosen
     if not out:
-        raise SystemExit(f"{path}: ни одна группа не размечена — мерить не на чем")
+        raise SystemExit(f"{path}: no labeled groups")
     return out
 
 
@@ -837,8 +835,7 @@ def read_groups(conn: sqlite3.Connection, max_distance: int,
         # An index written before the F179 migration has no `eye_openness` column at all,
         # and without the third signal there is no third variant to measure. Said out loud
         # rather than as a traceback: the fix is a run of the junk stage, not of this script.
-        raise SystemExit(f"индекс не отдаёт колонки `frame_quality` ({exc}) — похоже, он "
-                         f"старше миграции F179; прогоните стадию junk и повторите") from None
+        raise SystemExit(f"Index does not provide frame_quality columns ({exc}). Run junk to update the index and retry") from None
     out: list[Group] = []
     for group in ranked:
         frames = []
@@ -886,7 +883,7 @@ def run(args: argparse.Namespace) -> int:  # pragma: no cover — I/O over the l
         conn.close()
     population = [g for g in every if len(g.frames) >= min_size]
     if not population:
-        raise SystemExit(f"групп от {min_size} кадров в индексе нет — мерить нечего")
+        raise SystemExit(f"No indexed groups with at least {min_size} frames")
 
     if args.write_sample:
         written = write_sheet(args.write_sample, population, args.seed)

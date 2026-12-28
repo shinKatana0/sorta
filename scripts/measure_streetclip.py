@@ -389,8 +389,7 @@ def load_cache(path: Path) -> tuple[list[Pred], list[Pred], dict]:
     silently wrong table."""
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("version") != CACHE_VERSION:
-        raise SystemExit(f"{path}: кэш версии {data.get('version')}, ожидается "
-                         f"{CACHE_VERSION} — перемерить с --refresh")
+        raise SystemExit(f"{path}: cache version {data.get('version')}, expected {CACHE_VERSION}. Run again with --refresh")
 
     def preds(raw: list[list]) -> list[Pred]:
         return [Pred(int(fid), str(true), str(pred), float(prob), bool(faces))
@@ -563,7 +562,7 @@ def main() -> None:
         rows = stratified_sample(existing(ground_truth_rows(db)), args.per_country,
                                  args.seed)
         if not rows:
-            raise SystemExit("нет файлов с confidence='exact_gps' — сначала `sorta geo`")
+            raise SystemExit("No files with confidence='exact_gps'. Run sorta geo first")
         by_cc = Counter(r["country"] for r in rows)
         print(f"выборка: {len(rows)} кадров с точной GPS-истиной, "
               f"{len(by_cc)} стран(ы), кап {args.per_country} на страну")

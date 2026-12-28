@@ -446,18 +446,13 @@ class TestReadImage(unittest.TestCase):
             self.assertEqual(img.shape, (24, 32, 3))
 
     def test_decodes_heic_via_pillow_fallback(self):
-        # HEIC is not handled by cv2 — we check the fallback to pillow-heif
-        try:
-            import pillow_heif
-        except ImportError:
-            self.skipTest("pillow-heif not installed")
-        from PIL import Image
+        import pillow_heif
 
         from sorta.faces import _read_image_bgr
         pillow_heif.register_heif_opener()
         with tempfile.TemporaryDirectory() as tmp:
             p = str(Path(tmp) / "iphone.heic")
-            Image.new("RGB", (48, 32), (10, 220, 30)).save(p, "HEIF")
+            Path(p).write_bytes((Path(__file__).parent / "fixtures/synthetic-green.heic").read_bytes())
             img = _read_image_bgr(p)
             self.assertEqual(img.shape, (32, 48, 3))
 

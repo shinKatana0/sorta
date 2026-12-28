@@ -811,9 +811,13 @@ class TestTheRetiredControlsLeftNoStubs(ProcessTestBase):
 
     def test_the_run_request_does_not_send_the_retired_flags(self):
         html = self.page()
+        _, start, remainder = html.partition('postJson("/api/process", {')
+        payload, end, _ = remainder.partition("}).then(")
+        self.assertTrue(start and end, "Expected the process request in the page script")
+        self.assertIn("source_dir: path", payload)
         for key in ("quality:", "quality_scope:", "keeper:"):
             with self.subTest(key=key):
-                self.assertNotIn(key, html)
+                self.assertNotIn(key, payload)
 
     def test_their_captions_are_gone_with_them(self):
         for key in ("process_quality_label", "process_quality_hint",

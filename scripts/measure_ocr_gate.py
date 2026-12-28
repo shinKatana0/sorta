@@ -226,8 +226,7 @@ def load_cache(path: Path) -> tuple[list[Frame], float, float]:
     silently wrong table."""
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("version") != CACHE_VERSION:
-        raise SystemExit(f"{path}: кэш версии {data.get('version')}, ожидается "
-                         f"{CACHE_VERSION} — перемерить с --refresh")
+        raise SystemExit(f"{path}: cache version {data.get('version')}, expected {CACHE_VERSION}. Run again with --refresh")
     frames = [Frame(int(fid), bool(faces), str(verdict), float(doc), text_frac)
               for fid, faces, verdict, doc, text_frac in data["frames"]]
     return frames, float(data["ocr_ms"]), float(data["floor"])
@@ -339,7 +338,7 @@ def main() -> None:
     else:
         rows = sample_rows(str(cfg.database), args.sample, args.seed)
         if not rows:
-            raise SystemExit("нет подходящих файлов в индексе — нечего мерить")
+            raise SystemExit("No eligible files in the index")
         print(f"выборка: {len(rows)} кадров, сетка {floor:.2f}..{thresholds[-1]:.2f}")
         frames, ocr_ms = measure(cfg, rows, g, floor, args.probe_below, args.seed)
         if cache:

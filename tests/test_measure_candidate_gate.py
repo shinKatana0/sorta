@@ -148,7 +148,7 @@ class TestFramesWithoutABaseline(unittest.TestCase):
 
     def test_it_is_reported_on_its_own_line(self):
         self.assertEqual(self.row.unknown, 1)
-        self.assertIn("нет базы для сравнения",
+        self.assertIn("no baseline for comparison",
                       gate.format_table([self.row], total=3, current=0.4))
 
     def test_it_is_not_counted_as_benefit(self):
@@ -206,13 +206,13 @@ class TestLossBreakdown(unittest.TestCase):
         rows = gate.sweep(self.frames, [0.4, 0.6, 0.7])
         hit = gate.first_document_loss(rows, gate.baseline_row(rows, 0.4))
         self.assertEqual(hit.threshold, 0.6)
-        self.assertIn("первый потерянный документ: порог 0.60",
+        self.assertIn("first document lost at threshold 0.60",
                       gate.format_losses(rows, current=0.4))
 
     def test_a_grid_that_loses_no_document_says_so(self):
         rows = gate.sweep([changed(0.5, PHOTO, PRODUCT)], [0.4, 0.9])
         self.assertIsNone(gate.first_document_loss(rows, gate.baseline_row(rows, 0.4)))
-        self.assertIn("ни на одном пороге", gate.format_losses(rows, current=0.4))
+        self.assertIn("no grid threshold", gate.format_losses(rows, current=0.4))
 
 
 class TestPreRegisteredCriteria(unittest.TestCase):
@@ -250,14 +250,14 @@ class TestRecommendation(unittest.TestCase):
         rows = gate.sweep(self.collection(90, 10, 100), [0.4, 0.6])
         letter, why = gate.recommend(rows, current=0.4)
         self.assertEqual(letter, "C")
-        self.assertIn("гейт настроен хорошо", why)
+        self.assertIn("gate is well tuned", why)
 
     def test_a_population_that_barely_moves_is_outcome_c(self):
         # every verdict survives, but the gate only sheds 10% of its candidates
         rows = gate.sweep([changed(0.9)] * 90 + [frame(0.45)] * 10, [0.4, 0.6])
         letter, why = gate.recommend(rows, current=0.4)
         self.assertEqual(letter, "C")
-        self.assertIn("популяция сокращается", why)
+        self.assertIn("candidate count drops", why)
 
     def test_the_biggest_cut_among_the_acceptable_thresholds_wins(self):
         frames = [changed(0.9)] * 96 + [changed(0.5)] * 4 + [frame(0.45)] * 300
@@ -268,11 +268,11 @@ class TestRecommendation(unittest.TestCase):
     def test_a_grid_with_nothing_above_the_current_threshold_is_outcome_c(self):
         letter, why = gate.recommend(gate.sweep([changed(0.9)], [0.3, 0.4]), current=0.4)
         self.assertEqual(letter, "C")
-        self.assertIn("сравнивать не с чем", why)
+        self.assertIn("nothing to compare", why)
 
     def test_the_outcome_line_carries_the_letter(self):
         rows = gate.sweep(self.collection(98, 2, 200), [0.4, 0.6])
-        self.assertTrue(gate.format_outcome(rows, current=0.4).startswith("ИСХОД A"))
+        self.assertTrue(gate.format_outcome(rows, current=0.4).startswith("OUTCOME A"))
 
     def test_a_grid_without_the_configured_value_still_has_a_baseline(self):
         """The nearest row is the baseline — a grid off by 0.01 must not crash."""

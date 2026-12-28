@@ -1,6 +1,6 @@
 -- Sorta: index schema.
 PRAGMA journal_mode = WAL;
-PRAGMA user_version = 29;
+PRAGMA user_version = 31;
 
 CREATE TABLE IF NOT EXISTS files (
     id INTEGER PRIMARY KEY,
@@ -602,3 +602,47 @@ CREATE TABLE IF NOT EXISTS geo_cache (
     updated_at TEXT NOT NULL,             -- for the staleness policy (borders do move)
     PRIMARY KEY (provider, key)
 );
+
+-- v30: producer-owned exchange lineage survives reset; freshness belongs to the index.
+CREATE TABLE IF NOT EXISTS exchange_index_identity (id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS exchange_row_tokens (file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE ON UPDATE CASCADE, incarnation TEXT NOT NULL, version INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS exchange_collections (collection_id TEXT PRIMARY KEY, title TEXT NOT NULL, next_revision INTEGER NOT NULL DEFAULT 1, last_revision INTEGER NOT NULL DEFAULT 0, profile TEXT NOT NULL DEFAULT 'references' CHECK(profile IN ('references','previews')));
+CREATE TABLE IF NOT EXISTS exchange_exports (snapshot_id TEXT PRIMARY KEY, collection_id TEXT NOT NULL, revision INTEGER NOT NULL, output TEXT NOT NULL, temporary TEXT NOT NULL, state TEXT NOT NULL, manifest_sha256 TEXT, package_sha256 TEXT, created_at TEXT NOT NULL, UNIQUE(collection_id,revision));
+INSERT OR IGNORE INTO exchange_index_identity VALUES(1,(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(6)))));
+CREATE TRIGGER IF NOT EXISTS exchange_files_insert AFTER INSERT ON files BEGIN INSERT OR REPLACE INTO exchange_row_tokens VALUES(NEW.id,(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(6)))),1); END;
+CREATE TRIGGER IF NOT EXISTS exchange_files_update AFTER UPDATE ON files BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id=NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS exchange_files_delete AFTER DELETE ON files BEGIN DELETE FROM exchange_row_tokens WHERE file_id=OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS exchange_places_insert AFTER INSERT ON places BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_places_update AFTER UPDATE ON places BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id,NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_places_delete AFTER DELETE ON places BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_manual_places_insert AFTER INSERT ON manual_places BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_manual_places_update AFTER UPDATE ON manual_places BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id,NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_manual_places_delete AFTER DELETE ON manual_places BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_manual_overrides_insert AFTER INSERT ON manual_overrides BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_manual_overrides_update AFTER UPDATE ON manual_overrides BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id,NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_manual_overrides_delete AFTER DELETE ON manual_overrides BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_restored_files_insert AFTER INSERT ON restored_files BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_restored_files_update AFTER UPDATE ON restored_files BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id,NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_restored_files_delete AFTER DELETE ON restored_files BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_media_class_insert AFTER INSERT ON media_class BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_media_class_update AFTER UPDATE ON media_class BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id,NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_media_class_delete AFTER DELETE ON media_class BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_frame_quality_insert AFTER INSERT ON frame_quality BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_frame_quality_update AFTER UPDATE ON frame_quality BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id,NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_frame_quality_delete AFTER DELETE ON frame_quality BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_manual_pet_insert AFTER INSERT ON manual_pet BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_manual_pet_update AFTER UPDATE ON manual_pet BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id,NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_manual_pet_delete AFTER DELETE ON manual_pet BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_event_files_insert AFTER INSERT ON event_files BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_event_files_update AFTER UPDATE ON event_files BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id,NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_event_files_delete AFTER DELETE ON event_files BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_faces_insert AFTER INSERT ON faces BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_faces_update AFTER UPDATE ON faces BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id,NEW.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_faces_delete AFTER DELETE ON faces BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (OLD.file_id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_clusters_insert AFTER INSERT ON face_clusters BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (WITH RECURSIVE affected(id) AS (SELECT NEW.id UNION SELECT c.id FROM face_clusters c JOIN affected a ON c.merged_into=a.id) SELECT f.file_id FROM faces f JOIN affected a ON f.cluster_id=a.id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_events_insert AFTER INSERT ON events BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (SELECT file_id FROM event_files WHERE event_id IN (NEW.id)); END;
+CREATE TRIGGER IF NOT EXISTS exchange_clusters_update AFTER UPDATE ON face_clusters BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (WITH RECURSIVE affected(id) AS (SELECT OLD.id UNION SELECT NEW.id UNION SELECT c.id FROM face_clusters c JOIN affected a ON c.merged_into=a.id) SELECT f.file_id FROM faces f JOIN affected a ON f.cluster_id=a.id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_events_update AFTER UPDATE ON events BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (SELECT file_id FROM event_files WHERE event_id IN (OLD.id,NEW.id)); END;
+CREATE TRIGGER IF NOT EXISTS exchange_clusters_delete AFTER DELETE ON face_clusters BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (WITH RECURSIVE affected(id) AS (SELECT OLD.id UNION SELECT c.id FROM face_clusters c JOIN affected a ON c.merged_into=a.id) SELECT f.file_id FROM faces f JOIN affected a ON f.cluster_id=a.id); END;
+CREATE TRIGGER IF NOT EXISTS exchange_events_delete AFTER DELETE ON events BEGIN UPDATE exchange_row_tokens SET version=version+1 WHERE file_id IN (SELECT file_id FROM event_files WHERE event_id IN (OLD.id)); END;
+CREATE INDEX IF NOT EXISTS exchange_cluster_parent ON face_clusters(merged_into);

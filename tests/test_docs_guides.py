@@ -216,11 +216,18 @@ class TestEveryCommandAndFlagIsDocumented(unittest.TestCase):
                                     f"{path.name}: undocumented album kind {kind!r}")
 
 
+LINKED_DOCS = {
+    **{f"guide-{lang}": path for lang, path in GUIDES.items()},
+    **{f"readme-{lang}": path for lang, path in READMES.items()},
+    **{f"reference-{lang}": _ROOT / f"REFERENCE.{lang}.md" for lang in READMES},
+}
+
+
 class TestLinksResolve(unittest.TestCase):
     """Anchors and relative paths a reader can click."""
 
     def test_in_document_anchors_resolve_to_a_heading(self):
-        for lang, path in {**GUIDES, **READMES}.items():
+        for lang, path in LINKED_DOCS.items():
             text = read(path)
             available = {slug(h) for h in headings(text)}
             for target in _LINK.findall(without_code(text)):
@@ -230,7 +237,7 @@ class TestLinksResolve(unittest.TestCase):
                     self.assertIn(target[1:], available)
 
     def test_relative_links_point_at_existing_files(self):
-        for lang, path in {**GUIDES, **READMES}.items():
+        for lang, path in LINKED_DOCS.items():
             text = without_code(read(path))
             for target in _LINK.findall(text):
                 if target.startswith(("#", "http://", "https://", "mailto:")):
@@ -278,7 +285,7 @@ class TestDocumentedTopics(unittest.TestCase):
         # §3 installation — the resolved profiles
         "torch==2.13.0+cpu",
         "torch==2.13.0+cu130",
-        "transformers==4.51.3",
+        "transformers==5.27.1",
         'uv tool install "C:\\path\\to\\sorta[cpu]"',
         'uv tool install "C:\\path\\to\\sorta[gpu]"',
         'uv tool install "C:\\path\\to\\sorta[gpu,vlm]"',

@@ -18,6 +18,7 @@ CUDA index is the one the project resolves torch from.
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -60,9 +61,8 @@ class TestEveryExtraIsAccountedFor(unittest.TestCase):
         self.assertEqual(stale, set())
 
     def test_the_guard_notices_an_extra_the_project_dropped(self):
-        without_vlm = PYPROJECT.replace(
-            'vlm = ["transformers>=4.49,<4.52", "accelerate>=0.34", '
-            '"qwen-vl-utils>=0.0.8"]\n', "", 1)
+        without_vlm, removed = re.subn(r"^vlm = \[[^\n]+\]\n", "", PYPROJECT, count=1, flags=re.M)
+        self.assertEqual(removed, 1)
         missing, stale = builder.unaccounted_extras(without_vlm)
         self.assertEqual(missing, set())
         self.assertEqual(stale, {"vlm"})

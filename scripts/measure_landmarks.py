@@ -538,7 +538,7 @@ def run_probe(args: argparse.Namespace, cfg: Any, settings: Any,
     from sorta.naming import shared_vlm
 
     if not landmarks:
-        raise SystemExit("список ландмарок пуст — предлагать нечего и проверять нечего")
+        raise SystemExit("Empty landmark list")
     rng = random.Random(args.seed)
     prompts = landmark_prompts(landmarks)
     covered = {lm.country for lm in landmarks}
@@ -553,7 +553,7 @@ def run_probe(args: argparse.Namespace, cfg: Any, settings: Any,
         WHERE p.confidence = 'unknown' AND f.dup_of IS NULL AND f.error IS NULL
           AND f.media_type = 'photo' ORDER BY f.id""")
     if not unknown:
-        raise SystemExit("нет кадров без места — стадии ландмарок нечего предлагать")
+        raise SystemExit("All frames have a location. No landmarks to suggest")
     print(f"CLIP по {len(unknown)} кадрам без места (это же даёт полосу неуверенности)...")
     unknown_scores = _classify(classifier, [r["path"] for r in unknown], prompts,
                                len(landmarks), settings.clip_batch_size)
@@ -584,7 +584,7 @@ def run_probe(args: argparse.Namespace, cfg: Any, settings: Any,
     counts = Counter(c.group for c in candidates)
     print(format_sample(counts))
     if not candidates:
-        raise SystemExit("выборку собрать не удалось — нечего спрашивать у модели")
+        raise SystemExit("Unable to select a sample for the model")
 
     print(f"\nдва вопроса о каждом из {len(candidates)} кадров "
           f"({cfg.vlm.model}, max_edge={cfg.vlm.max_edge})...")

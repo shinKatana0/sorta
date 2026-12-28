@@ -816,6 +816,12 @@ tr.override-photo, tr.override-photo:hover { outline: 2px solid var(--good);
 .reset-dialog-text { margin: 0 0 var(--space-md) 0; }
 .reset-dialog-actions { display: flex; gap: var(--space-sm); justify-content: flex-end;
       margin-top: var(--space-md); }
+.exchange-grid-export { margin: var(--space-sm) 0; }
+.exchange-dialog-box { width: min(620px, 100%); max-width: 620px; max-height: 90vh; overflow: auto; }
+.exchange-dialog-box > label { display: block; margin-top: var(--space-sm); }
+.exchange-dialog-box > input, .exchange-dialog-box > select, .exchange-dialog-box progress { width: 100%; }
+.exchange-dialog-box progress { margin-top: var(--space-md); }
+.exchange-dialog-box [hidden] { display: none; }
 
 /* --- the lightbox (F42): one reusable overlay for looking at a frame large --- */
 .lightbox { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center;

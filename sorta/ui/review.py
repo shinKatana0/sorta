@@ -5,6 +5,8 @@ writes `dedup_choice` is in this one module.
 """
 from __future__ import annotations
 
+from ..exchange import attach_tokens
+
 import sqlite3
 import threading
 from collections import OrderedDict
@@ -578,6 +580,7 @@ def _review_payload(db_path: Path, slice_: str, offset: int, limit: int, *,
     "show more" walks past into the frames the ranking is less sure about.
     """
     conn = _connect(db_path)
+    conn.execute("BEGIN")
     try:
         counts = _review_flat_counts(conn, features)
         pending = _review_pending_counts(conn, features)
@@ -606,7 +609,7 @@ def _review_payload(db_path: Path, slice_: str, offset: int, limit: int, *,
                         f"SELECT file_id, action FROM dedup_choice "
                         f"WHERE file_id IN ({placeholders})", ids).fetchall()
                 }
-            items = [_review_item_to_json(r, actions.get(int(r["id"]))) for r in rows]
+            items = attach_tokens(conn, [_review_item_to_json(r, actions.get(int(r["id"]))) for r in rows])
     finally:
         conn.close()
     # F194: the number of GROUPS on screen, i.e. the second and third tiers. The first

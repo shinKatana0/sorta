@@ -648,14 +648,14 @@ class TestMainRefusesWhenThereIsNothingToMeasure(IndexCase):
         labels = self.write_json("labels.json", {"4242": True})
         with self.assertRaises(SystemExit) as caught:
             self.run_main(["--labels", str(labels)])
-        self.assertIn("не найден в индексе", str(caught.exception))
+        self.assertIn("No labeled frames in this index", str(caught.exception))
 
     def test_a_sample_the_model_missed_nothing_in_stops_the_run(self):
         found = self.add("found.jpg", verdict=PRODUCT)
         labels = self.write_json("labels.json", {str(found): True})
         with self.assertRaises(SystemExit) as caught:
             self.run_main(["--labels", str(labels)], ranked=[found])
-        self.assertIn("не пропустила", str(caught.exception))
+        self.assertIn("The model missed no labeled products", str(caught.exception))
 
     def test_a_full_run_prints_the_table_the_reasons_hint_and_the_outcome(self):
         missed = self.add("missed.jpg", verdict=PHOTO)

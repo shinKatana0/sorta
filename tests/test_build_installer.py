@@ -34,6 +34,25 @@ _SCRIPT = _ROOT / "scripts" / "build_installer.py"
 _ISS = _ROOT / "packaging" / "windows" / "sorta.iss"
 
 
+class OpenCvPackaging(unittest.TestCase):
+    def test_lock_selects_one_cv2_provider(self):
+        import tomllib
+
+        lock = tomllib.loads((_ROOT / "uv.lock").read_text(encoding="utf-8"))
+        providers = {p["name"] for p in lock["package"] if p["name"].startswith("opencv-")}
+        self.assertEqual(providers, {"opencv-python-headless"})
+
+
+class PayloadPrivacy(unittest.TestCase):
+    def test_recursive_install_excludes_machine_specific_files(self):
+        sources = [line for line in _ISS.read_text(encoding="utf-8-sig").splitlines()
+                   if line.startswith("Source:") and "recursesubdirs" in line]
+        self.assertEqual(len(sources), 1)
+        excluded = sources[0].split('Excludes: "', 1)[1].split('"', 1)[0].split(",")
+        for pattern in (r"\lib\bin\*", "direct_url.json", "*.pdb", "*.pyc", "*.log"):
+            self.assertIn(pattern, excluded)
+
+
 def _load_script():
     spec = importlib.util.spec_from_file_location("build_installer", _SCRIPT)
     assert spec and spec.loader
@@ -56,7 +75,7 @@ def _link_directory(target: Path, link: Path) -> bool:
     """
     if sys.platform == "win32":
         completed = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
-                                   capture_output=True, text=True)
+                                   capture_output=True)
         return completed.returncode == 0
     try:
         os.symlink(target, link, target_is_directory=True)

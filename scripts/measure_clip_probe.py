@@ -194,7 +194,7 @@ class Sample:
             return self.probs
         if variant == EMBED:
             return self.embed
-        raise SystemExit(f"неизвестный набор признаков: {variant}")
+        raise SystemExit(f"Unknown feature set: {variant}")
 
 
 @dataclass(frozen=True)
@@ -335,8 +335,7 @@ def selected_variants(features: str) -> tuple[str, ...]:
     if features == BOTH:
         return (PROBS, EMBED)
     if features not in (PROBS, EMBED):
-        raise SystemExit(f"--features: ожидается {'|'.join(FEATURE_CHOICES)}, "
-                         f"получено {features!r}")
+        raise SystemExit(f"--features: expected {'|'.join(FEATURE_CHOICES)}, got {features!r}")
     return (features,)
 
 
@@ -369,10 +368,9 @@ def load_before(path: Path) -> dict[int, str]:
             else:
                 out[int(row[0])] = str(row[1])
     else:
-        raise SystemExit(f"{path}: не похоже на снимок media_class "
-                         f"(ожидается список строк или отображение id -> вердикт)")
+        raise SystemExit(f"{path}: invalid media_class snapshot (expected a list of rows or an ID-to-verdict mapping)")
     if not out:
-        raise SystemExit(f"{path}: снимок пуст — сравнивать не с чем")
+        raise SystemExit(f"{path}: empty snapshot, nothing to compare")
     return out
 
 
@@ -393,7 +391,7 @@ def stratified_split(labels: list[str], test_size: float,
     split by the same labels with the same seed, so they are measured on the same frames.
     """
     if not 0.0 < test_size < 1.0:
-        raise SystemExit(f"--test-size: ожидается доля в (0, 1), получено {test_size}")
+        raise SystemExit(f"--test-size: expected a fraction in (0, 1), got {test_size}")
     by_label: dict[str, list[int]] = defaultdict(list)
     for i, label in enumerate(labels):
         by_label[label].append(i)
@@ -418,10 +416,9 @@ def feature_matrix(samples: list[Sample], variant: str) -> np.ndarray:
     """
     widths = {len(s.features(variant)) for s in samples}
     if widths == {0}:
-        raise SystemExit(f"признаки «{variant}» не посчитаны — измерять нечего")
+        raise SystemExit(f"No features computed for {variant}")
     if len(widths) != 1:
-        raise SystemExit(f"признаки «{variant}»: разная размерность у кадров "
-                         f"{sorted(widths)} — так сравнивать нельзя")
+        raise SystemExit(f"Inconsistent frame dimensions for {variant}: {sorted(widths)}")
     return np.asarray([s.features(variant) for s in samples], dtype=np.float64)
 
 
@@ -438,11 +435,11 @@ def run_probe(samples: list[Sample], test_size: float, seed: int,
     from sklearn.linear_model import LogisticRegression
 
     if not samples:
-        raise SystemExit("нет размеченных кадров (media_class.source='vlm') — нечего учить")
+        raise SystemExit("No labeled training frames (media_class.source='vlm')")
     labels = [s.label for s in samples]
     train_idx, test_idx = stratified_split(labels, test_size, seed)
     if len({labels[i] for i in train_idx}) < 2:
-        raise SystemExit("в обучающей части меньше двух классов — обучать нечему")
+        raise SystemExit("The training split must contain at least two classes")
     features = feature_matrix(samples, variant)
 
     model = LogisticRegression(C=PROBE_C, max_iter=PROBE_MAX_ITER, random_state=seed)
@@ -574,7 +571,7 @@ def overall_decision(reports: list[VariantReport]) -> tuple[str, str]:
     computed by the tier.
     """
     if not reports:
-        raise SystemExit("не измерен ни один набор признаков")
+        raise SystemExit("No feature sets measured")
     best = min(reports, key=lambda r: _OUTCOME_ORDER[r.letter])
     letter, why = best.decision
     if letter != "C":
@@ -802,8 +799,7 @@ def collect_samples(cfg: Config, rows: list[sqlite3.Row],
     s = naming_settings(cfg)
     classifier = clip_classifier(s)
     if not isinstance(classifier, CachingFeatureClassifier):
-        raise SystemExit("ожидался кэширующий классификатор CLIP "
-                         "(landmarks.CachingFeatureClassifier) — эмбеддинг взять неоткуда")
+        raise SystemExit("Expected landmarks.CachingFeatureClassifier to provide CLIP embeddings")
     groups = [[prompt for _cls, prompt in classes] for _name, classes in FEATURE_GROUPS]
 
     frames: list[FrameFeatures] = []
@@ -841,8 +837,7 @@ def main() -> int:
     before = load_before(Path(args.before))
     rows = labelled_rows(str(cfg.database))
     if not rows:
-        raise SystemExit("в индексе нет ответов модели (media_class.source='vlm') — "
-                         "учить зонд не на чем")
+        raise SystemExit("No model answers in the index (media_class.source='vlm') for training the probe")
     print(f"размечено моделью: {len(rows)} кадров, снимок «до»: {len(before)} строк")
 
     samples = collect_samples(cfg, rows, before)

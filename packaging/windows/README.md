@@ -7,6 +7,10 @@ checked by `tests/test_build_installer.py`.
 
 ## Building it
 
+The examples below produce development builds. For redistribution, use the controlled media wheels listed in [media-wheels.json](media-wheels.json) and verify the staged files before compiling. The default dependency resolver alone does not establish release provenance. Keep the matching source bundles and notices with the installer.
+
+The [hosted workflow](../../.github/workflows/installer.yml) uses a release draft targeting the exact reviewed main commit. The acquisition job checks the digest against `candidate.json` before transferring only the cleared installer as a one-day Actions artifact. This file is publicly accessible. Never dispatch for confidential inputs. The installation job has read-only access. No workflow publishes a release.
+
 ```powershell
 # what the build needs on the machine: uv, Inno Setup 6 (ISCC.exe), and exiftool
 python scripts/build_installer.py --dry-run          # print every step, run none
@@ -206,12 +210,11 @@ needing.
 Beside it, the build refuses to compile an installer whose payload is missing either half
 of the pair (`payload_trust_gap`), and the workflow checks after installing that
 `SSL_CERT_FILE` points inside the installation. **Neither of those is a test of TLS** —
-the runner is not a clean machine either. The last word is a clean virtual machine, step 6
-of the checklist below.
+the hosted runner already has a populated certificate store.
 
-### Until a build with this in it exists
+### Certificate bundle fallback for older installations
 
-The workaround the owner verified, for an installation that already has the defect:
+The workaround, for an installation that already has the defect:
 
 ```powershell
 $env:SSL_CERT_FILE = "$env:LOCALAPPDATA\Programs\Sorta\lib\certifi\cacert.pem"
@@ -220,151 +223,44 @@ $env:SSL_CERT_FILE = "$env:LOCALAPPDATA\Programs\Sorta\lib\certifi\cacert.pem"
 It is per-shell and therefore per-route, which is the whole reason it is a workaround and
 not the fix.
 
-## Unsigned, on purpose
+## Windows installer acceptance
 
-The owner's decision of 2026-08-06: this release ships without a code-signing
-certificate. Windows SmartScreen greets an unsigned installer with "Windows protected
-your PC", and a person who was warned beforehand reads that as *the author has no
-certificate* while one who was not reads it as *this program is dangerous*. So the
-README, the guides and the release page say it before the download, and publish the
-`sha256` the build writes beside the file (`Get-FileHash sorta-<version>-setup.exe`).
+The unsigned installer may trigger SmartScreen. Check its SHA256 before use and keep Windows protections enabled.
 
-Signing is a separate, opt-in step (`--sign`, or `SORTA_SIGN_INSTALLER=1`): when a
-certificate appears it plugs in and nothing above it changes.
+Run the installer workflow on main after reviewing the source, licenses, static payload and transfer manifest. Publish only the file that passed. The manifest binds the installer bytes and the sorted installed files. Hash each UTF-8 relative path with forward slashes, a NUL byte, its lowercase SHA-256 and a newline, in Unicode code point order. Only Inno's generated uninstaller pair is outside that inventory.
 
-## What the machine checks: `.github/workflows/installer.yml`
+The hosted test runs the silent current-user install outside the checkout. It checks the embedded runtime and native modules, CLI, loopback UI, synthetic media, selection export, GeoStack's packaged collection verifier and silent removal. It checks certificate bundle wiring, not an empty Windows trust store. No models are downloaded.
 
-An installer is the one part of the product that cannot be looked at from the sources,
-so it is not enough for it to compile. On `windows-latest`, on changes to `packaging/**`,
-`scripts/build_installer.py`, `scripts/verify_installation.py` and `sorta/wizard.py`, by
-hand (`workflow_dispatch`) and **always on a tag**, the workflow:
+### Optional interactive checks
 
-1. builds the payload and compiles the installer;
-2. installs it with `/VERYSILENT` into a per-user directory, with no administrator;
-3. makes the product **do work** — `scripts/verify_installation.py` writes a handful of
-   synthetic frames and drives the installed copy through `index`, `stats` and `doctor`,
-   checking the OUTPUT and not only the exit code (a command that found nothing also
-   exits zero);
-4. proves the checker can go red, by running it against an empty install directory
-   (`--expect-failure`);
-5. adds two tiers for real through the shipped `uv`: **faces** (the buffalo_l weights,
-   ~400 MB, downloaded by the stage that needs them) and the **packages** of the deep
-   tier, and then runs the stage that needs each of them.
+On a clean machine check the shortcut and tray, refuse every optional tier and inspect the initial configuration. The hosted run does not measure physical display behavior, interactive UAC or standard-user permissions.
 
-Run the same checker by hand against an install you made yourself:
+## Uninstalling
 
-```powershell
-python scripts\verify_installation.py --install-dir "$env:LOCALAPPDATA\Programs\Sorta"
-python scripts\verify_installation.py --install-dir "$env:LOCALAPPDATA\Programs\Sorta" --tier faces
+Silent removal retains settings and caches. Interactive removal offers separate choices for models and local data. Model caches may be shared with other programs. Back up the profile and any separate database first.
+
+## Windows media libraries
+
+The Windows 0.7.0 installer uses controlled wheels for PyAV and pillow-heif
+and a separate image-only build of OpenCV. A standard dependency resolution
+alone does not reproduce these binaries. Install the approved wheels in a
+fresh staging tree. Never merge them over the recorded files of older builds.
+
+Use the source archives accompanying the Windows binaries for the codec build
+recipes. For the OpenCV image wheel, extract the locked 5.0.0.93 Windows x64
+wheel to an empty folder and run
+`python scripts/build_image_opencv.py unpacked output` with an empty output
+directory. The script verifies the upstream RECORD and all original members.
+It retains cv2.pyd and the license texts and omits the optional FFmpeg video
+plugin. Sorta uses PyAV for videos. The native OpenCV extension is unchanged.
+
+Before compiling with Inno Setup, verify the staged lib directory against the
+three wheels and the approved hashes in media-wheels.json. Run the command
+below from the repository root with local paths and hashes substituted.
+
+```text
+python scripts/verify_windows_media.py LIB --av AV_WHEEL AV_SHA256 --heif HEIF_WHEEL HEIF_SHA256 --opencv CV_WHEEL CV_SHA256
 ```
 
-### What that green tick does NOT cover
-
-Named here so nobody reads it wider than it is:
-
-- **The deep tier's weights.** Qwen2.5-VL-3B is 7 GB — it fits neither the disk nor the
-  time of a runner. The workflow installs the deep tier's PACKAGES and stops there; that
-  the 7 GB download and the VLM stage work is not checked by any machine.
-- **The GPU tier.** A runner has no NVIDIA card, so the CUDA profile is never installed
-  and never exercised.
-- **The tray icon as a picture.** A runner has no desktop. That the module comes up, that
-  the menu is built from two items and that a failing backend still leaves the app
-  serving is checked by F207 against a fake backend; that a person SEES the icon in the
-  notification area is the last metre, and it is a human one.
-- **SmartScreen.** What an unsigned installer looks like to somebody downloading it can
-  only be seen by downloading it.
-- **A machine without the Visual C++ Redistributable.** `windows-latest` is a developer
-  image and almost certainly has it, so the runner cannot tell whether the payload's own
-  copy is doing the work or System32's is. What the workflow proves about F218 is that
-  the completeness watchdog passed; that the three libraries are enough is proven in a
-  clean virtual machine, by hand, at step 5 of the checklist below.
-- **A machine whose root certificate store Windows has not filled in.** Same shape of
-  gap, for F221: the runner downloads 400 MB of weights successfully, which says the
-  RUNNER's store is populated and nothing about a clean one. The workflow checks the
-  wiring — that `SSL_CERT_FILE` points at a file inside the installation — and the suite
-  checks the behaviour against an empty store; the machine itself is step 6 below.
-
-## The manual checklist (a clean machine, once per release)
-
-The things above, plus everything the workflow cannot judge:
-
-1. On a **clean machine** (or a fresh VM snapshot), download the installer and go
-   through SmartScreen the way a person does: *More info* → *Run anyway*.
-2. Install without administrator rights. Check `%LOCALAPPDATA%\Programs\Sorta` and
-   `%APPDATA%\sorta\config.yaml`.
-3. The wizard opens at the end. **Refuse every tier** and read what it says: what is on
-   the machine has to be described as a working product, not a stub.
-4. The Start menu **shortcut** opens the web app with an icon in the notification area
-   and no console window behind it. Right-click → Quit closes the program.
-5. On a machine that has **never had the Visual C++ Redistributable** (a fresh Windows
-   snapshot, before anything else is installed on it), import the two libraries whose
-   absence F218 was about — this is the check no runner can stand in for:
-
-   ```powershell
-   & "$env:LOCALAPPDATA\Programs\Sorta\python\python.exe" -c "import torch, onnxruntime; print(torch.__version__, onnxruntime.__version__)"
-   ```
-
-   A `WinError 126` here means the payload is missing a runtime library again; the
-   watchdog in the build will name which one.
-6. On that **same never-touched machine**, before installing anything else on it, add one
-   tier and let it download — this is the check no runner can stand in for either, because
-   a runner's root certificate store is full:
-
-   ```powershell
-   & "$env:LOCALAPPDATA\Programs\Sorta\python\python.exe" -X utf8 -m sorta.wizard --tiers faces
-   & "$env:LOCALAPPDATA\Programs\Sorta\python\python.exe" -X utf8 -m sorta.cli faces
-   ```
-
-   A `CERTIFICATE_VERIFY_FAILED` here means the interpreter is not seeing the payload's
-   own certificates (F221). What it should be seeing:
-
-   ```powershell
-   & "$env:LOCALAPPDATA\Programs\Sorta\python\python.exe" -c "import os; print(os.environ['SSL_CERT_FILE'])"
-   # ...\Programs\Sorta\lib\certifi\cacert.pem
-   ```
-
-7. Sort a folder of real photographs: dates, GPS and cities have to be there without a
-   single download.
-8. Run **Sorta setup** again and accept one tier; the refusal in step 3 must not have
-   been final.
-9. Uninstall and **answer nothing** on the page described below: `%APPDATA%\sorta\config.yaml`,
-   the run log, the preview cache and the downloaded weights all have to be still there —
-   uninstalling a program is not a request to delete data.
-10. Uninstall again (after reinstalling) with **both ticks set**, and check the four
-    places by hand: `%APPDATA%\sorta`, `%LOCALAPPDATA%\sorta`,
-    `~\.cache\huggingface\hub` and `~\.insightface\models`. The first two are gone; the
-    other two still exist and still hold whatever was in them that is not ours. Your
-    photographs, and the folders they were sorted into, are untouched.
-
-## The uninstall page asks, and calls the command (F224)
-
-Uninstalling used to leave gigabytes nobody could find, because not one of the folders
-carries the word *sorta* where a person looks. The owner measured it on 2026-08-07:
-10.7 GB of model weights and 8.0 GB of data survived `unins000.exe`.
-
-The uninstaller now states both numbers and offers them as **two separate ticks, both
-empty**. Three things about the shape of that, each of them a way it could have been
-worse than the problem:
-
-- **The models half calls `sorta cache --clear-models --yes`** instead of deleting
-  anything itself. That rule is the dangerous one — `~\.cache\huggingface` and
-  `~\.insightface` are shared with every other program on those libraries, and
-  `~\.insightface\models\buffalo_l` is a junction on the owner's machine, which
-  `shutil.rmtree` walks straight through on Windows. Living in `sorta/weights.py` it is
-  covered by ordinary tests, including one on a real junction; repeated in Pascal it
-  would be covered by nothing. Same reason the wizard calls `sorta doctor` (F211).
-- **The data half is this script's own work**, and only that half: those two directories
-  are the ones its own `[Dirs]` section created, they are ours by name, and no shared
-  cache is inside them. It still refuses to delete one that is a reparse point.
-- **A silent uninstall deletes nothing.** `/VERYSILENT` has nobody to ask, and the
-  workflow at step 2 above uninstalls exactly that way — a runner whose disk is quietly
-  cleaned out is not a test result, it is a surprise.
-
-The sizes on the page come from the program itself (`sorta.weights.report()`), so the
-number a person reads and the number that disappears are computed once. If the report
-cannot be produced — a broken payload, no interpreter — the page is not shown at all and
-nothing is removed: a tick with no number on it is the "clear the cache" riddle again.
-
-Whoever installed from a checkout has no uninstaller at all; for them the same command
-**is** the feature, with its own question, its own sizes and its three languages
-(user guide §20a).
+Recheck the extracted installer independently. A different wheel digest needs
+a new review of the build inputs and the installed native libraries.

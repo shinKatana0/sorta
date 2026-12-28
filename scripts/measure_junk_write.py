@@ -249,7 +249,7 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.rows < 1:
-        raise SystemExit("--rows: строк не меньше одной")
+        raise SystemExit("--rows: expected at least one row")
 
     with tempfile.TemporaryDirectory(dir=args.db_dir) as tmp:
         db = Path(tmp) / "measure_junk_write.db"

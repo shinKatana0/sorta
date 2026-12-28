@@ -525,6 +525,9 @@ from collections import OrderedDict, defaultdict
 from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from ..exchange import ExchangeError, collections as exchange_collections
+from .exchange import ExchangeJobs
 from pathlib import Path
 from typing import Any, Callable, Sequence
 from urllib.parse import parse_qs, urlsplit
@@ -680,7 +683,7 @@ from .slices import (
     _bucket_album, _face_item_to_json,
     _face_slice_count, _face_slice_where, _face_slices_payload, _junk_item_to_json, _junk_payload,
     _parse_face_slice_query, _parse_junk_query, _parse_saved_slice_query, _parse_search_query,
-    _person_payload, _pinned_moved, _pinned_with, _pinned_without, _saved_slice_by_name,
+    _person_exchange_selection, _person_payload, _pinned_moved, _pinned_with, _pinned_without, _saved_slice_by_name,
     _saved_slices_payload, _search_index_state, _search_item_to_json, _search_items,
     _search_payload, _tabs_visibility_payload, _validate_animal_mark_payload,
     _validate_move_payload, _validate_pin_payload, _validate_slice_name_payload,
@@ -766,6 +769,7 @@ _BUSY_SELF_GUARDED_ROUTES = frozenset({
     "/api/quit",
 })
 _BUSY_GUARDED_ROUTES = frozenset({
+    "/api/exchange/cache/clear",
     # Marks and choices in the index...
     "/api/dupes/choice", "/api/dupes/choices", "/api/dupes/skip",
     "/api/review/mark", "/api/animals/mark", "/api/overrides", "/api/place",
@@ -797,9 +801,11 @@ _BUSY_GUARDED_ROUTES = frozenset({
 # The POST routes that stay live on purpose: cancelling is what a person reaches for
 # WHILE something runs, and the folder picker only reads.
 _BUSY_EXEMPT_ROUTES = frozenset({
+    "/api/exchange/cancel",
     "/api/process/cancel", "/api/sort/cancel", "/api/undo/cancel", "/api/browse",
 })
 # Every route that must answer 409 while busy, whichever half of the server refuses it.
+_BUSY_SELF_GUARDED_ROUTES = _BUSY_SELF_GUARDED_ROUTES | {"/api/exchange/export"}
 BUSY_REFUSED_ROUTES = _BUSY_SELF_GUARDED_ROUTES | _BUSY_GUARDED_ROUTES
 
 
@@ -908,6 +914,8 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             _index_html_cache[lang] = html
         return html
 
+    exchange_state = ExchangeJobs(db_path, cfg)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "SortaUI/1"
 
@@ -917,7 +925,13 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
         def do_GET(self) -> None:  # noqa: N802 (BaseHTTPRequestHandler contract)
             parts = urlsplit(self.path)
             path = parts.path
-            if path == "/":
+            if path == "/api/exchange/collections":
+                self._send_json({"collections": exchange_collections(db_path), "output_directory": str(db_path.parent)})
+            elif path == "/api/exchange/storage":
+                self._send_json(exchange_state.storage(parse_qs(parts.query).get("output", [""])[0]))
+            elif path == "/api/exchange/status":
+                self._send_json(exchange_state.snapshot())
+            elif path == "/":
                 self._serve_index(parse_qs(parts.query))
             elif path == "/api/plan":
                 self._serve_plan(parse_qs(parts.query))
@@ -999,7 +1013,8 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             """Is a pipeline, a layout or an undo in flight? — the busy state, one place."""
             return bool(process_state.snapshot()["running"]
                         or sort_state.snapshot()["running"]
-                        or undo_state.snapshot()["running"])
+                        or undo_state.snapshot()["running"]
+                        or exchange_state.snapshot()["running"])
 
         def do_POST(self) -> None:  # noqa: N802 (BaseHTTPRequestHandler contract)
             path = urlsplit(self.path).path
@@ -1021,6 +1036,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # could start in the window between the two and the very race this closes
             # would be back, one request narrower.
             with busy_lock:
+                if exchange_state.snapshot()["running"]:
+                    self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
                 if self._anything_running():
                     self._send_json({"error": "already running"},
                                     status=HTTPStatus.CONFLICT)
@@ -1028,7 +1046,17 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
                 self._dispatch_post(path)
 
         def _dispatch_post(self, path: str) -> None:
-            if path == "/api/dupes/choice":
+            if path == "/api/exchange/export":
+                self._handle_exchange_export()
+            elif path == "/api/exchange/cache/clear":
+                body = self._read_json_body()
+                output = body.get("output") if isinstance(body, dict) else None
+                self._send_json(exchange_state.storage(output if isinstance(output, str) else "", clear=True))
+            elif path == "/api/exchange/cancel":
+                body = self._read_json_body()
+                job_id = body.get("job_id") if isinstance(body, dict) else None
+                self._send_json({"ok": exchange_state.cancel(job_id)})
+            elif path == "/api/dupes/choice":
                 self._handle_dupes_choice()
             elif path == "/api/dupes/choices":
                 self._handle_dupes_choices()
@@ -1221,6 +1249,14 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             self._send_json(payload)
 
         def _serve_search(self, query: dict[str, list[str]]) -> None:
+            if query.get("exchange_selection") == ["1"]:
+                try:
+                    rows = _person_exchange_selection(cfg, db_path, query.get("q", [""])[0])
+                except ExchangeError as exc:
+                    self._send_json({"reason": exc.code}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json({"rows": rows})
+                return
             # F134: read-only, and read-only in the strong sense — an empty `q` asks for
             # the state of the index alone and never reaches the model. The sensitive
             # classes come off the LIVE config for the reason `/api/junk` does that.
@@ -1508,6 +1544,26 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
                 conn.close()
             self._send_json(_album_report_to_json(report, apply_))
 
+        def _handle_exchange_export(self) -> None:
+            try:
+                body_size = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                body_size = 0
+            if not 1 <= body_size <= 16777216:
+                self._send_json({"error": "invalid selection body size", "reason": "REFUSE_SELECTION"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            body = self._read_json_body()
+            with busy_lock:
+                if self._anything_running():
+                    self._send_json({"error": "already running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
+                try:
+                    job_id = exchange_state.start(body)
+                except ExchangeError as exc:
+                    self._send_json({"error": str(exc), "reason": exc.code}, status=HTTPStatus.BAD_REQUEST)
+                    return
+            self._send_json({"ok": True, "job_id": job_id})
+
         def _serve_process_status(self) -> None:
             self._send_json(process_state.snapshot())
 
@@ -1529,6 +1585,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # running" check + its own try_start an atomic critical section (otherwise
             # a TOCTOU between two parallel POSTs).
             with busy_lock:
+                if exchange_state.snapshot()["running"]:
+                    self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
                 if sort_state.snapshot()["running"]:
                     self._send_json({"error": "sort is running"}, status=HTTPStatus.CONFLICT)
                     return
@@ -1566,6 +1625,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # half-built index or a reset mid-run, which the server does refuse.
             # "Pointless" is not the same answer as "dangerous".
             with busy_lock:
+                if exchange_state.snapshot()["running"]:
+                    self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
                 if sort_state.snapshot()["running"]:
                     self._send_json({"error": "sort is running"}, status=HTTPStatus.CONFLICT)
                     return
@@ -1599,6 +1661,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # reset, not just the check, otherwise sort/process could start in the
             # window between the check and db.reset_index itself.
             with busy_lock:
+                if exchange_state.snapshot()["running"]:
+                    self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
                 if self._anything_running():
                     self._send_json({"error": "already running"}, status=HTTPStatus.CONFLICT)
                     return
@@ -1622,6 +1687,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # mid-run a geo clear sends the rest of the stage back to the network, and
             # a preview clear deletes the frames that stage is writing right now.
             with busy_lock:
+                if exchange_state.snapshot()["running"]:
+                    self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
                 if self._anything_running():
                     self._send_json({"error": "already running"},
                                     status=HTTPStatus.CONFLICT)
@@ -1655,6 +1723,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # hold busy_lock: the rebuild must not race a running sort/process that
             # reads cfg (the same guard as /api/process/reset).
             with busy_lock:
+                if exchange_state.snapshot()["running"]:
+                    self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
                 if self._anything_running():
                     self._send_json({"error": "already running"},
                                     status=HTTPStatus.CONFLICT)
@@ -1687,6 +1758,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
                                 status=HTTPStatus.BAD_REQUEST)
                 return
             with busy_lock:
+                if exchange_state.snapshot()["running"]:
+                    self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
                 if self._anything_running():
                     self._send_json({"error": "already running"},
                                     status=HTTPStatus.CONFLICT)
@@ -1908,6 +1982,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # F45: see the comment in _handle_process_start — the same shared
             # busy_lock, the same "other running -> own try_start" order.
             with busy_lock:
+                if exchange_state.snapshot()["running"]:
+                    self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
                 if process_state.snapshot()["running"]:
                     self._send_json({"error": "process is running"}, status=HTTPStatus.CONFLICT)
                     return
@@ -1937,6 +2014,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # alongside a layout or a pipeline — the same busy_lock and the same
             # "other running -> own try_start" order as /api/sort, both ways.
             with busy_lock:
+                if exchange_state.snapshot()["running"]:
+                    self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
+                    return
                 if process_state.snapshot()["running"]:
                     self._send_json({"error": "process is running"},
                                     status=HTTPStatus.CONFLICT)

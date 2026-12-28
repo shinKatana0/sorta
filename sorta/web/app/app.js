@@ -586,7 +586,7 @@
   // set further down (they belong to the polls that own them), and until a poll has run
   // nothing is running, which is what `undefined` means here anyway.
   function uiBusy() {
-    return !!(sortRunning || processRunning || undoRunning);
+    return !!(sortRunning || processRunning || undoRunning || exchangeRunning);
   }
 
   // Some of these controls have a rule of their own ("nothing selected -> dead") and are
@@ -1709,7 +1709,7 @@
                               { score: Number(item.score).toFixed(3) });
       card.appendChild(score);
     }
-    if (selection) card.appendChild(selection.tick(item.file_id));
+    if (selection) card.appendChild(selection.tick(item.file_id, null, null, item.exchange_token, item.video));
     return card;
   }
 
@@ -1768,6 +1768,26 @@
   // the last payload, because the counter is repainted (`sync`) without one.
   var searchExact = false;
   var searchPerson = null;
+  var exchangeSelectPerson = document.getElementById("exchange-select-person");
+  if (exchangeSelectPerson) exchangeSelectPerson.addEventListener("click", function () {
+    if (!searchExact || uiBusy()) return;
+    var query = searchQuery;
+    var status = document.getElementById("exchange-select-person-status");
+    exchangeSelectPerson.disabled = true;
+    status.textContent = I18N.loading;
+    fetch("/api/search?exchange_selection=1&q=" + encodeURIComponent(query)).then(function (response) {
+      return response.json();
+    }).then(function (data) {
+      if (searchQuery !== query || !searchExact) return;
+      if (data.rows) searchSelection.addExchangeRows(data.rows);
+      status.textContent = data.rows ? fmt(I18N.exchange_selected_count, { n: searchSelection.count() })
+        : exchangeFailure(data.reason);
+    }).catch(function () {
+      status.textContent = I18N.exchange_connection_error;
+    }).finally(function () {
+      exchangeSelectPerson.disabled = false;
+    });
+  });
 
   // The hole this feature was written for. Search was the one user-facing slice with no
   // way past the first page, and the caption said "200 frames" where the truth was "the
@@ -1811,6 +1831,7 @@
       applySearchState(data);
       searchExact = !!data.exact;
       searchPerson = data.person || null;
+      if (exchangeSelectPerson) exchangeSelectPerson.hidden = !searchExact || !data.total;
       // Which KIND of answer this is, said above the grid: the ranking's warning about
       // thresholds is false of a selection, and the depth trade under "show more" is too.
       document.getElementById("search-kind-hint").textContent =
@@ -1846,6 +1867,10 @@
     searchWords = false;
     searchExact = false;
     searchPerson = null;
+    if (exchangeSelectPerson) {
+      exchangeSelectPerson.hidden = true;
+      document.getElementById("exchange-select-person-status").textContent = "";
+    }
     showSearchPanel();
     document.getElementById("search-shown").textContent = "";
     // A new string is a new list: the ticks of the previous answer are not about it.
@@ -4931,31 +4956,44 @@
   // selection that lived in the DOM would lose the first three.
   function makeSelection(gridId) {
     var picked = {};
+    var pickedTokens = {};
+    var pickedKinds = {};
     var listeners = {};
 
     function changed() {
       Object.keys(listeners).forEach(function (key) { listeners[key](); });
     }
 
-    function set(fileId, on) {
-      if (on) picked[fileId] = true;
-      else delete picked[fileId];
+    function set(fileId, on, token, kind) {
+      if (on) {
+        if (!picked[fileId]) {
+          pickedTokens[fileId] = token ? JSON.parse(JSON.stringify(token)) : null;
+          pickedKinds[fileId] = kind;
+        }
+        picked[fileId] = true;
+      } else {
+        delete picked[fileId];
+        delete pickedTokens[fileId];
+        delete pickedKinds[fileId];
+      }
     }
 
-    return {
+    var selection = {
       // The tick itself, so the gesture is the same wherever the reader is. `labelText`
       // is the one thing a slice may change: in the junk grid the same tick also feeds
       // "back to photos", and there it is named after that movement (F175).
-      tick: function (fileId, labelText, labelClass) {
+      tick: function (fileId, labelText, labelClass, token, kind) {
         var label = document.createElement("label");
         label.className = labelClass || "slice-card-select";
         var box = document.createElement("input");
         box.type = "checkbox";
         box.className = "slice-select";
         box.value = String(fileId);
+        box.exchangeToken = token ? JSON.parse(JSON.stringify(token)) : null;
+        box.exchangeKind = kind;
         box.checked = !!picked[fileId];
         box.addEventListener("change", function () {
-          set(fileId, box.checked);
+          set(fileId, box.checked, box.exchangeToken, box.exchangeKind);
           changed();
         });
         label.appendChild(box);
@@ -4963,11 +5001,29 @@
         return label;
       },
       ids: function () { return Object.keys(picked).map(Number); },
+      exchangeRows: function () {
+        return Object.keys(picked).map(function (id) {
+          return { row_id: String(id), token: pickedTokens[id] ? JSON.parse(JSON.stringify(pickedTokens[id])) : null };
+        });
+      },
+      breakdown: function () {
+        var kinds = Object.values(pickedKinds);
+        if (!kinds.every(function (kind) { return typeof kind === "boolean"; })) return null;
+        var videos = kinds.filter(Boolean).length;
+        return { photos: kinds.length - videos, videos: videos };
+      },
       count: function () { return Object.keys(picked).length; },
+      addExchangeRows: function (rows) {
+        rows.forEach(function (row) { set(row.row_id, true, row.token, row.video); });
+        document.querySelectorAll("#" + gridId + " .slice-select").forEach(function (b) {
+          b.checked = !!picked[b.value];
+        });
+        changed();
+      },
       selectShown: function () {
         document.querySelectorAll("#" + gridId + " .slice-select").forEach(function (b) {
           b.checked = true;
-          set(parseInt(b.value, 10), true);
+          set(parseInt(b.value, 10), true, b.exchangeToken, b.exchangeKind);
         });
         changed();
       },
@@ -4976,6 +5032,8 @@
           b.checked = false;
         });
         picked = {};
+        pickedTokens = {};
+        pickedKinds = {};
         changed();
       },
       // Keyed by the caller, because an album row is REBUILT (the kind changed, the pin
@@ -4983,7 +5041,271 @@
       // longer on the page.
       onChange: function (key, cb) { listeners[key] = cb; },
     };
+    var grid = document.getElementById(gridId);
+    if (grid) {
+      var exportButton = makeBtn("ghost", "pin", I18N.exchange_export_selection, "btn-sm exchange-grid-export");
+      exportButton.setAttribute("data-exchange-grid", gridId);
+      grid.parentNode.insertBefore(exportButton, grid);
+      var refreshExport = function () {
+        var rows = selection.exchangeRows();
+        var fresh = rows.every(function (row) { return !!row.token; });
+        exportButton.disabled = uiBusy() || !rows.length || !fresh;
+        exportButton.textContent = I18N.exchange_export_selection + (rows.length ? " (" + rows.length + ")" : "");
+        exportButton.title = fresh ? I18N.exchange_selection_hint : I18N.exchange_refresh_required;
+      };
+      selection.onChange("exchange", refreshExport);
+      registerBusyRefresh(refreshExport);
+      exportButton.addEventListener("click", function () { openExchangeDialog(selection.exchangeRows(), selection.breakdown()); });
+    }
+    return selection;
   }
+
+  var exchangeRunning = false;
+  var exchangeRows = [];
+  var exchangeTimer = null;
+  var exchangeJobId = null;
+  var exchangeWatching = false;
+  var exchangeEpoch = 0;
+
+  function exchangeFailure(code) {
+    if (code === "REFUSE_STALE" || code === "STALE_SELECTION") return I18N.exchange_stale;
+    if (code === "REFUSE_CHANGED_CONTENT") return I18N.exchange_changed;
+    if (code === "REFUSE_FORBIDDEN" || code === "FORBIDDEN") return I18N.exchange_forbidden;
+    if (code === "REFUSE_SELECTION" || code === "INVALID_SELECTION") return I18N.exchange_refresh_required;
+    if (code === "CANCELLED") return I18N.exchange_cancelled;
+    if (code === "BUSY" || code === "REFUSE_BUSY" || code === "E_BUSY") return I18N.exchange_busy;
+    if (code === "E_LIMIT") return I18N.exchange_limit;
+    if (code === "E_STORAGE") return I18N.exchange_storage;
+    if (code === "E_PROFILE") return I18N.exchange_profile_conflict;
+    if (code === "E_NO_PREVIEWS") return I18N.exchange_no_previews;
+    if (code === "E_OUTPUT_EXISTS") return I18N.exchange_output_exists;
+    return I18N.exchange_failed + (code ? " (" + code + ")" : "");
+  }
+
+  function exchangeRefresh() {
+    var collection = document.getElementById("exchange-collection");
+    var profile = document.getElementById("exchange-profile");
+    var quality = document.getElementById("exchange-quality");
+    var large = profile.value === "large";
+    var portable = large || profile.value === "previews";
+    var cacheClear = document.getElementById("exchange-cache-clear");
+    if (cacheClear) {
+      cacheClear.hidden = !large;
+      cacheClear.disabled = exchangeRunning;
+      document.getElementById("exchange-cache").hidden = !large;
+    }
+    profile.disabled = quality.disabled = exchangeRunning;
+    document.getElementById("exchange-quality-section").hidden = !portable;
+    Array.prototype.forEach.call(collection.options, function (option) {
+      var previous = option.exchangeCollection;
+      if (previous) option.hidden = option.disabled = (previous.profile || "references") !== (portable ? "previews" : "references");
+    });
+    if (portable) {
+      // Approximate JPEG budgets for the three display sizes. Actual size also depends on detail.
+      var sampleKiB = (large ? { compact: 192, balanced: 576, high: 768 } : { compact: 128, balanced: 384, high: 576 })[quality.value] || 576;
+      document.getElementById("exchange-estimate").textContent = fmt(large ? I18N.exchange_large_estimate : I18N.exchange_estimate, {
+        size: (exchangeRows.length * (sampleKiB + 2) / 1024).toFixed(1)
+      });
+      if (large && quality.value === "balanced" && exchangeRows.length >= 100) {
+        document.getElementById("exchange-estimate").textContent += " " + fmt(I18N.exchange_duration_estimate, {
+          cold: (exchangeRows.length * 0.50 / 60).toFixed(1), warm: (exchangeRows.length * 0.07 / 60).toFixed(1)
+        });
+      }
+    }
+    document.getElementById("exchange-title").disabled = exchangeRunning || !!collection.value;
+    document.getElementById("exchange-collection").disabled = exchangeRunning;
+    document.getElementById("exchange-output").disabled = exchangeRunning;
+    document.getElementById("exchange-browse").disabled = exchangeRunning;
+    document.getElementById("exchange-start").disabled = uiBusy() || !exchangeRows.length;
+    document.getElementById("exchange-cancel").disabled = !exchangeRunning;
+    document.getElementById("exchange-close").disabled = exchangeRunning;
+    updateBusyControlsDisabled();
+  }
+
+  function exchangeStorage(clear) {
+    var space = document.getElementById("exchange-free");
+    if (!space) return;
+    var output = document.getElementById("exchange-output").value.trim();
+    var request = clear ? postJson("/api/exchange/cache/clear", { output: output })
+      : fetch("/api/exchange/storage?output=" + encodeURIComponent(output)).then(function (response) { return response.json(); });
+    request.then(function (data) {
+      if (output !== document.getElementById("exchange-output").value.trim()) return;
+      space.textContent = data.available === undefined ? "" : fmt(I18N.exchange_free, { size: (data.available / 1073741824).toFixed(1) });
+      document.getElementById("exchange-cache").textContent = data.cache_error || !data.cache ? I18N.exchange_cache_error
+        : fmt(I18N.exchange_cache, { n: data.cache.entries, size: (data.cache.disk_bytes / 1048576).toFixed(1) });
+    }).catch(function () { space.textContent = ""; });
+  }
+
+  function exchangeStatus(data) {
+    var status = document.getElementById("exchange-status");
+    var progress = document.getElementById("exchange-progress");
+    exchangeRunning = !!data.running;
+    if (exchangeRunning) exchangeWatching = true;
+    if (data.job_id) exchangeJobId = data.job_id;
+    progress.hidden = !exchangeRunning;
+    progress.max = Math.max(1, data.total || 1);
+    progress.value = data.completed || 0;
+    if (exchangeRunning) {
+      var phase = I18N["exchange_phase_" + data.phase] || I18N.exchange_working;
+      status.textContent = phase + " " + (data.completed || 0) + " / " + (data.total || exchangeRows.length);
+    } else if (data.result && exchangeWatching) {
+      var result = data.result;
+      status.textContent = fmt(I18N.exchange_completed, { n: result.record_count || result.count || exchangeRows.length,
+          revision: result.revision, output: result.output || document.getElementById("exchange-output").value });
+      if (result.recovery_required) status.textContent += " " + I18N.exchange_recovery;
+      if (result.summary) {
+        status.textContent += " " + fmt(I18N.exchange_large_result, Object.assign(
+          { hits: result.cache_hits, no_gps: result.summary.without_gps }, result.summary));
+        exchangeStorage(false);
+      }
+      if (result.preview_count !== undefined) {
+        status.textContent += " " + fmt(I18N.exchange_preview_result, { n: result.preview_count, missing: result.preview_missing });
+        var detail = document.getElementById("exchange-issues");
+        var issues = document.getElementById("exchange-issues-list");
+        issues.textContent = "";
+        (result.preview_issues || []).forEach(function (issue) {
+          var item = document.createElement("li");
+          item.textContent = issue.name + " — " + I18N["exchange_missing_" + issue.reason];
+          issues.appendChild(item);
+        });
+        detail.hidden = !result.preview_missing;
+      }
+    } else if (exchangeWatching && (data.code || data.phase === "cancelled")) {
+      status.textContent = exchangeFailure(data.code || "CANCELLED");
+    }
+    exchangeRefresh();
+    if (exchangeTimer) clearTimeout(exchangeTimer);
+    if (exchangeRunning) exchangeTimer = setTimeout(pollExchangeStatus, 350);
+  }
+
+  function pollExchangeStatus() {
+    var epoch = exchangeEpoch;
+    fetch("/api/exchange/status").then(function (response) { return response.json(); })
+      .then(function (data) { if (epoch === exchangeEpoch) exchangeStatus(data); }).catch(function () {
+        if (epoch !== exchangeEpoch) return;
+        document.getElementById("exchange-status").textContent = I18N.exchange_connection_error;
+        if (exchangeRunning) exchangeTimer = setTimeout(pollExchangeStatus, 1000);
+      });
+  }
+
+  function openExchangeDialog(rows, breakdown) {
+    exchangeEpoch++;
+    exchangeWatching = false;
+    exchangeJobId = null;
+    exchangeRows = JSON.parse(JSON.stringify(rows));
+    var dialog = document.getElementById("exchange-dialog");
+    var collection = document.getElementById("exchange-collection");
+    document.getElementById("exchange-issues").hidden = true;
+    collection.textContent = "";
+    var create = document.createElement("option");
+    create.value = "";
+    create.textContent = I18N.exchange_new_collection;
+    collection.appendChild(create);
+    document.getElementById("exchange-count").textContent = fmt(I18N.exchange_selected_count, { n: rows.length });
+    if (breakdown) document.getElementById("exchange-count").textContent += " · " + fmt(I18N.exchange_breakdown, breakdown);
+    document.getElementById("exchange-status").textContent = I18N.exchange_selection_hint;
+    dialog.hidden = false;
+    exchangeRefresh();
+    fetch("/api/exchange/collections").then(function (response) { return response.json(); }).then(function (data) {
+      (data.collections || []).forEach(function (item) {
+        var option = document.createElement("option");
+        option.value = item.collection_id;
+        option.textContent = item.title + " · " + (item.last_revision || 0);
+        option.exchangeCollection = item;
+        collection.appendChild(option);
+      });
+      exchangeRefresh();
+      if (!document.getElementById("exchange-output").value && data.output_directory) {
+        document.getElementById("exchange-output").value = exchangeOutputIn(data.output_directory);
+      }
+      exchangeStorage(false);
+    }).catch(function () { document.getElementById("exchange-status").textContent = I18N.exchange_connection_error; });
+    pollExchangeStatus();
+    document.getElementById("exchange-output").focus();
+  }
+
+  function exchangeOutputIn(directory) {
+    var profile = document.getElementById("exchange-profile").value;
+    var basename = { large: "GeoStack-portable.gscollection", previews: "GeoStack-portable.zip" }[profile] || "GeoStack-collection.zip";
+    return directory.replace(/[\\/]$/, "") + (directory.indexOf("\\") >= 0 ? "\\" : "/") + basename;
+  }
+
+  document.getElementById("exchange-collection").addEventListener("change", function () {
+    var option = this.options[this.selectedIndex];
+    if (option.exchangeCollection) {
+      document.getElementById("exchange-title").value = option.exchangeCollection.title;
+      if (option.exchangeCollection.last_output) {
+        var previous = option.exchangeCollection.last_output;
+        var large = document.getElementById("exchange-profile").value === "large";
+        document.getElementById("exchange-output").value = large ? previous.replace(/\.zip$/i, ".gscollection")
+          : previous.replace(/\.gscollection$/i, ".zip");
+      }
+    }
+    exchangeRefresh();
+    exchangeStorage(false);
+  });
+  document.getElementById("exchange-profile").addEventListener("change", function () {
+    var collection = document.getElementById("exchange-collection");
+    if (collection.value) {
+      collection.value = "";
+      document.getElementById("exchange-title").value = "";
+    }
+    var output = document.getElementById("exchange-output");
+    var separator = Math.max(output.value.lastIndexOf("/"), output.value.lastIndexOf("\\"));
+    if (separator >= 0) output.value = exchangeOutputIn(output.value.slice(0, separator + 1));
+    exchangeRefresh();
+    exchangeStorage(false);
+  });
+  document.getElementById("exchange-output").addEventListener("change", function () { exchangeStorage(false); });
+  var exchangeCacheClear = document.getElementById("exchange-cache-clear");
+  if (exchangeCacheClear) exchangeCacheClear.addEventListener("click", function () { exchangeStorage(true); });
+  document.getElementById("exchange-quality").addEventListener("change", exchangeRefresh);
+  document.getElementById("exchange-browse").addEventListener("click", function () {
+    browseIntoField(this, function (directory) {
+      document.getElementById("exchange-output").value = exchangeOutputIn(directory);
+      exchangeStorage(false);
+    });
+  });
+  document.getElementById("exchange-start").addEventListener("click", function () {
+    if (uiBusy()) return;
+    var output = document.getElementById("exchange-output").value.trim();
+    var title = document.getElementById("exchange-title").value.trim();
+    if (!output || !title) {
+      document.getElementById("exchange-status").textContent = I18N.exchange_output_required;
+      return;
+    }
+    exchangeRunning = true;
+    exchangeWatching = true;
+    exchangeEpoch++;
+    exchangeRefresh();
+    document.getElementById("exchange-status").textContent = I18N.exchange_working;
+    postJson("/api/exchange/export", { selected: exchangeRows, output: output, title: title,
+        profile: document.getElementById("exchange-profile").value || "references",
+        quality: document.getElementById("exchange-quality").value || "balanced",
+        collection_id: document.getElementById("exchange-collection").value || null }).then(function (data) {
+      if (!data || !data.ok) {
+        exchangeRunning = false;
+        document.getElementById("exchange-status").textContent = exchangeFailure(data && (data.code || data.reason));
+        exchangeRefresh();
+        return;
+      }
+      exchangeJobId = data.job_id;
+      pollExchangeStatus();
+    }).catch(function () {
+      document.getElementById("exchange-status").textContent = I18N.exchange_connection_error;
+      pollExchangeStatus();
+    });
+  });
+  document.getElementById("exchange-cancel").addEventListener("click", function () {
+    this.disabled = true;
+    postJson("/api/exchange/cancel", { job_id: exchangeJobId }).then(pollExchangeStatus).catch(function () {
+      document.getElementById("exchange-status").textContent = I18N.exchange_connection_error;
+      pollExchangeStatus();
+    });
+  });
+  document.getElementById("exchange-close").addEventListener("click", function () {
+    if (!exchangeRunning) document.getElementById("exchange-dialog").hidden = true;
+  });
 
   // The row itself. `kind` = null with no `blocked` takes it away entirely — that is what
   // "there is nothing here to gather yet" looks like (an empty search, the duplicates).
@@ -5761,7 +6083,7 @@
     // one place a slice may word it for itself, because in this grid the same frames are
     // what "back to photos" acts on.
     card.appendChild(junkSelection.tick(item.file_id, I18N.slice_return_button,
-                                        "junk-card-select"));
+                                        "junk-card-select", item.exchange_token, item.video));
     // F174: this bucket is an EXTRACTION from the canon — the frame is not lying in a
     // city right now, and returning it is a real transfer on the next apply. So the
     // card says which folder, and why, before anything is ticked.
@@ -5943,7 +6265,7 @@
     card.appendChild(actions);
     // F193: and the tick, last, like every other grid of this tab — the album row above
     // gathers exactly what is ticked here.
-    card.appendChild(animalsSelection.tick(item.file_id));
+    card.appendChild(animalsSelection.tick(item.file_id, null, null, item.exchange_token, item.video));
     return card;
   }
 
@@ -6093,7 +6415,7 @@
     meta.textContent = [item.date || "", fmt(I18N.face_count_label, { n: item.faces })]
         .filter(Boolean).join(" \u00b7 ");
     card.appendChild(meta);
-    card.appendChild(faceSelection.tick(item.file_id));
+    card.appendChild(faceSelection.tick(item.file_id, null, null, item.exchange_token, item.video));
     return card;
   }
 
@@ -6276,7 +6598,7 @@
         .filter(Boolean).join(" \u00b7 ");
     card.appendChild(meta);
     card.appendChild(reviewSelection.tick(item.file_id, " " + I18N.review_select_label,
-                                          "review-card-select"));
+                                          "review-card-select", item.exchange_token, item.video));
     return card;
   }
 

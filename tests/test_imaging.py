@@ -71,17 +71,8 @@ class TestDecodeRgb(unittest.TestCase):
         self.assertEqual(not_rotated.size, (64, 48))
 
     def test_heic_branch(self):
-        try:
-            import pillow_heif
-        except ImportError:
-            self.skipTest("pillow_heif not installed")
         path = self.root / "photo.heic"
-        im = Image.new("RGB", (48, 32), (10, 20, 30))
-        heif = pillow_heif.from_pillow(im)
-        try:
-            heif.save(path, quality=80)
-        except Exception as exc:
-            self.skipTest(f"HEIC encoding unavailable in this environment: {exc}")
+        path.write_bytes((Path(__file__).parent / "fixtures/synthetic-green.heic").read_bytes())
         img = imaging.decode_rgb(path)
         self.assertIsNotNone(img)
         self.assertEqual(img.mode, "RGB")

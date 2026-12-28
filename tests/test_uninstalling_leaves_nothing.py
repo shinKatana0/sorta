@@ -55,7 +55,7 @@ def make_junction(link: Path, target: Path) -> bool:
     if os.name != "nt":
         return False
     done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
-                          capture_output=True, text=True)
+                          capture_output=True)
     return done.returncode == 0 and link.exists()
 
 

@@ -999,18 +999,11 @@ class TestHtmlReport(SorterTestBase):
         self.assertNotIn(f"{thumbs_dir.name}/{bad_id}.jpg", html)
 
     def test_thumbnails_heic_via_pillow_fallback_or_no_crash(self):
-        import io
+        import pillow_heif
 
-        try:
-            import pillow_heif
-        except ImportError:
-            self.skipTest("pillow-heif not installed")
-        from PIL import Image
         pillow_heif.register_heif_opener()
-
-        buf = io.BytesIO()
-        Image.new("RGB", (48, 32), (10, 220, 30)).save(buf, "HEIF")
-        fid = self.add_file("iphone.heic", content=buf.getvalue())
+        sample = Path(__file__).parent / "fixtures/synthetic-green.heic"
+        fid = self.add_file("iphone.heic", content=sample.read_bytes())
 
         report = plan_and_sort(self.cfg, self.conn, "city", self.dest,
                                apply=False, thumbnails=True)

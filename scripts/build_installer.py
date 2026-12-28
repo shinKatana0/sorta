@@ -937,6 +937,107 @@ def find_exiftool(explicit: str | None) -> Path | None:
     return named if named.exists() else next(iter(sorted(home.glob("exiftool*.exe"))))
 
 
+def sanitize_grass_example(lib: Path) -> None:
+    """Omit one upstream signed example URL from the private installer staging tree.
+
+    The source is hash-pinned and the runtime loads a local sample by name.
+    Never edit the wheel cache through hard links. Preserve upstream notices.
+    """
+    import base64
+    import csv
+    import io
+    import tempfile
+
+    relative = "skimage/data/_fetchers.py"
+    source = lib / relative
+    if not source.is_file():
+        return
+    if source.is_symlink() or not source.resolve().is_relative_to(lib.resolve()):
+        raise ValueError("Unexpected sample path")
+    data = source.read_bytes()
+    pattern = rb'(?m)^    >>> url = [^\r\n]*wixmp\.com/[^\r\n]*\r?$'
+    if not re.search(pattern, data):
+        if b"wixmp.com/" in data:
+            raise ValueError("Review the updated sample URL before packaging")
+        return
+    original = hashlib.sha256(data)
+    if original.hexdigest() != "b7cd4c45ef69dd74918b604418133a0a9da6d204248e38c5575b72f68e93485f":
+        raise ValueError("Review updated scikit-image examples before packaging")
+    record = lib / "scikit_image-0.26.0.dist-info" / "RECORD"
+    if record.is_symlink() or not record.resolve().is_relative_to(lib.resolve()):
+        raise ValueError("Unexpected staging link")
+    rows = list(csv.reader(io.StringIO(record.read_text(encoding="utf-8"))))
+    matches = [row for row in rows if row and row[0] == relative]
+    before = base64.urlsafe_b64encode(original.digest()).decode().rstrip("=")
+    if matches != [[relative, "sha256=" + before, str(len(data))]]:
+        raise ValueError("Unexpected wheel record for the sample module")
+    updated, count = re.subn(pattern, b"    >>> url = sample_source_url  # Supply your own authorized image URL", data)
+    if count != 1 or b"wixmp.com/" in updated:
+        raise ValueError("Sample sanitization incomplete")
+    compile(updated, relative, "exec")
+    digest = base64.urlsafe_b64encode(hashlib.sha256(updated).digest()).decode().rstrip("=")
+    matches[0][1:] = ["sha256=" + digest, str(len(updated))]
+    stream = io.StringIO(newline="")
+    csv.writer(stream).writerows(rows)
+    for path, content in ((source, updated), (record, stream.getvalue().encode("utf-8"))):
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+            temporary.write(content)
+        Path(temporary.name).replace(path)
+
+
+def omit_demo_faces(lib: Path) -> None:
+    """Remove verified upstream demos from fresh staging, never the wheel cache."""
+    import base64
+    import csv
+    import io
+    import tempfile
+
+    examples = {
+        "insightface-1.0.1.dist-info": {
+            "insightface/data/images/Tom_Hanks_54745.png": "hUXaKU6MfHmREWnDkV_thSjxlgzQ7Zm5JFN4jKQnUIM",
+            "insightface/data/images/t1.jpg": "R_aC6UW2Wfk6nkkLnJxKKoZKvmTazp4aKJOEXd_WlIk",
+        },
+        "scikit_image-0.26.0.dist-info": {
+            "skimage/data/lfw_subset.npy": "lWDsL17frAGXP2OoqZ0ABT_s0R4hh34YA4--UA-Ohyw",
+        },
+    }
+    if lib.is_symlink() or getattr(lib, "is_junction", lambda: False)():
+        raise ValueError("Unexpected staging root")
+    changes = []
+    for package, omitted in examples.items():
+        record = lib / package / "RECORD"
+        if not record.exists() and not any((lib / path).exists() for path in omitted):
+            continue
+        if record.resolve() != lib.resolve() / package / "RECORD" or record.is_symlink():
+            raise ValueError("Unexpected inventory link")
+        rows = list(csv.reader(io.StringIO(record.read_text(encoding="utf-8"))))
+        targets = []
+        for name, expected in omitted.items():
+            path = lib / name
+            matches = [row for row in rows if row and row[0] == name]
+            if path.is_symlink() or path.resolve() != lib.resolve() / name:
+                raise ValueError("Unexpected example link")
+            if not matches and not path.exists():
+                continue
+            if not path.is_file() or path.stat().st_size > 2_000_000:
+                raise ValueError("Unexpected upstream example")
+            data = path.read_bytes()
+            digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+            if digest != expected or matches != [[name, "sha256=" + digest, str(len(data))]]:
+                raise ValueError("Review changed upstream example before packaging")
+            targets.append(path)
+        if targets:
+            output = io.StringIO(newline="")
+            csv.writer(output).writerows(row for row in rows if not row or row[0] not in omitted)
+            changes.append((targets, record, output.getvalue().encode("utf-8")))
+    for targets, record, content in changes:
+        with tempfile.NamedTemporaryFile(dir=record.parent, delete=False) as temporary:
+            temporary.write(content)
+        Path(temporary.name).replace(record)
+        for path in targets:
+            path.unlink()
+
+
 def build(args: argparse.Namespace) -> int:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     missing, stale = unaccounted_extras(pyproject)
@@ -980,6 +1081,18 @@ def build(args: argparse.Namespace) -> int:
         runtime = RUNTIME_STAGE if args.dry_run else msvc_runtime()
         for source, destination in payload_plan(exiftool, runtime):
             builder.copy(source, PAYLOAD / destination)
+
+    if not args.dry_run:
+        if not args.skip_payload:
+            sanitize_grass_example(PAYLOAD / PAYLOAD_LIB)
+            omit_demo_faces(PAYLOAD / PAYLOAD_LIB)
+        for name in ("insightface/data/images/Tom_Hanks_54745.png",
+                     "insightface/data/images/t1.jpg", "skimage/data/lfw_subset.npy"):
+            if (PAYLOAD / PAYLOAD_LIB / name).exists():
+                raise ValueError("Rebuild staging to exclude optional face examples")
+        sample = PAYLOAD / PAYLOAD_LIB / "skimage/data/_fetchers.py"
+        if sample.is_file() and b"wixmp.com/" in sample.read_bytes():
+            raise ValueError("Rebuild the payload to omit the signed sample URL")
 
     manifest = build_manifest(version, exiftool=exiftool is not None,
                               tool_version=None if args.dry_run
@@ -1057,7 +1170,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return build(build_parser().parse_args(argv))
+    args = build_parser().parse_args(argv)
+    if not args.dry_run:
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "release_storage.py"),
+                        "preflight", "--peak-mib", "4096"], check=True)
+    return build(args)
 
 
 if __name__ == "__main__":

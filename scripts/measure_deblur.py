@@ -537,9 +537,9 @@ def format_cost_table(rows: list[CostRow]) -> str:
         "=" * 92,
         "ЦЕНА КАДРА (синтетические кадры, считается только вызов модели)",
         f"{'инструмент':>14} {'кадр':>8} {'вход':>12} {'выход':>12} {'время':>9} "
-        # "мс на Мп", not "мс/Мп": the table is guarded against leaking a path,
-        # and that guard rejects a slash. A unit is not worth weakening it —
-        # paths in this index are POSIX, so the slash is what catches a real leak.
+        # Spell out milliseconds per megapixel to avoid a slash in the table.
+        # A slash can reveal a POSIX path from the source index.
+        # The report test rejects that delimiter.
         f"{'мс на Мп':>10} {'пик VRAM':>10}",
     ]
     for row in sorted(rows, key=lambda r: (r.arm, r.megapixels)):
@@ -571,8 +571,8 @@ ABOVE_CEILING = "f.width > 0 AND f.height > 0 AND MAX(f.width, f.height) > ?"
 # What the count above cannot say, printed beside it every time. The filter finds 8% of
 # what the owner calls soft by the strict criterion, so this is a floor and not a size.
 REACH_CAVEAT = (
-    "Фильтр размытых по строгому критерию владельца находит 8% — популяция известна\n"
-    "плохо, и число ниже читается как оценка СНИЗУ, а не как размер среза.")
+    "По строгому критерию фильтр находит лишь 8% размытых кадров.\n"
+    "Число ниже — оценка СНИЗУ, а не размер всей выборки.")
 
 
 @dataclass(frozen=True)
@@ -695,7 +695,7 @@ def run_frame(arm: Arm, path: Path, file_id: int,
         return FrameRun(file_id=file_id, arm=arm.name, degradation=degradation,
                         max_edge=arm.max_edge, source_size=size, input_size=(0, 0),
                         output_size=(0, 0), weight_bytes=0, seconds=0.0,
-                        error="кадр не читается"), None
+                        error="Cannot read frame"), None
     if arm.process is None:
         return original_run(path, file_id, degradation), image
     vram_peak_mb(reset=True)
@@ -989,7 +989,7 @@ def main() -> int:  # pragma: no cover — needs the weights and a collection
         try:
             process = load_restorer(model_name)
         except Exception as exc:  # noqa: BLE001 — a candidate that will not load is a row
-            print(f"  не загрузилась: {type(exc).__name__}: {exc}")
+            print(f"  Load failed: {type(exc).__name__}: {exc}")
             continue
         probe = probe_one_to_one(process)
         if not probe.usable:
@@ -998,7 +998,7 @@ def main() -> int:  # pragma: no cover — needs the weights and a collection
         print(f"  один к одному, кадр меняет (среднее отклонение {probe.changed:.1f}/255)")
         candidates[short_name(model_name)] = process
     if not candidates:
-        raise SystemExit("ни один кандидат не подошёл — мерить нечего")
+        raise SystemExit("No candidates matched the criteria")
 
     baseline = None
     if not args.no_baseline:
@@ -1019,7 +1019,7 @@ def main() -> int:  # pragma: no cover — needs the weights and a collection
     frames = sample_frames(str(cfg.database), cfg.features, ceiling, args.sample,
                            args.seed, args.max_source_edge)
     if not frames:
-        raise SystemExit("в срезе размытых нет кадров больше потолка — мерить нечего")
+        raise SystemExit("No blurred frames exceed the size limit")
     print(f"выборка: {len(frames)} кадров размытого среза больше потолка")
 
     runs, pairs = measure(arms, frames, blur_max=float(cfg.features.blur_review_max),

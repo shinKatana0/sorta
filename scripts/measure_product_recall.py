@@ -107,7 +107,7 @@ INDEX_CLASS = "class"
 INDEX_SEARCH = "search"
 
 # The depth grid, doubling. Doubling is not decoration: it is the only lever of
-# completeness the measurements confirmed (the query «дети» goes 61% -> 89% when the list
+# completeness the measurements confirmed (the query for children goes 61% -> 89% when the list
 # is doubled), so a grid that grows any other way would hide the effect it is here to show.
 DEFAULT_DEPTHS = (200, 400, 800, 1600, 3200)
 
@@ -247,8 +247,7 @@ def _as_mark(value: object) -> bool:
         return True
     if text in ("false", "0", "no", "n", "photo", "фото"):
         return False
-    raise SystemExit(f"разметка: непонятная отметка {value!r} — ожидается true/false "
-                     f"(или product/photo)")
+    raise SystemExit(f"Invalid label {value!r}. Expected true/false or product/photo")
 
 
 def _collect_labels(data: object, out: dict[int, bool]) -> None:
@@ -268,8 +267,7 @@ def _collect_labels(data: object, out: dict[int, bool]) -> None:
             elif row[1] is not None:
                 out[int(row[0])] = _as_mark(row[1])
     else:
-        raise SystemExit("разметка: не похоже на лист отметок — ожидается отображение "
-                         "«file_id: true/false», список строк или слои из таких листов")
+        raise SystemExit("Expected a file_id to true/false mapping, a list of rows or layers of label sheets")
 
 
 def load_labels(path: Path) -> dict[int, bool]:
@@ -288,7 +286,7 @@ def load_labels(path: Path) -> dict[int, bool]:
     out: dict[int, bool] = {}
     _collect_labels(data, out)
     if not out:
-        raise SystemExit(f"{path}: в листе нет ни одной отметки — измерять нечего")
+        raise SystemExit(f"{path}: label sheet has no entries")
     return out
 
 
@@ -427,7 +425,7 @@ def decide(rows: Sequence[Row]) -> tuple[str, str]:
     number after seeing it.
     """
     if not rows:
-        raise SystemExit("нечего решать: в таблице нет ни одной глубины")
+        raise SystemExit("No depth values in the table")
     deep = max(rows, key=lambda r: r.depth)
     if not deep.misses:
         return "C", ("модель не пропустила ни одного размеченного товара — второе мнение "
@@ -567,8 +565,7 @@ def product_queries(cfg: Config, override: Sequence[str] | None) -> list[str]:
     for saved in (*slices, *DEFAULT_SAVED_SLICES):
         if saved.name == PRODUCT_SLICE:
             return list(saved.queries)
-    raise SystemExit(f"в `features.saved_slices` нет среза `{PRODUCT_SLICE}` — задайте "
-                     f"формулировки явно: --queries \"a photo of a product\"")
+    raise SystemExit(f"No {PRODUCT_SLICE} in features.saved_slices. Specify --queries \"a photo of a product\"")
 
 
 def ranker(cfg: Config, conn: sqlite3.Connection,
@@ -606,7 +603,7 @@ def parse_depths(text: str) -> list[int]:
     values = sorted({int(part) for part in text.replace(",", " ").split()})
     values = [v for v in values if v > 0]
     if not values:
-        raise SystemExit("--depths: пустая сетка глубин")
+        raise SystemExit("--depths: empty depth grid")
     return values
 
 
@@ -646,13 +643,11 @@ def main() -> int:
     try:
         frames = labelled_frames(conn, labels)
         if not frames:
-            raise SystemExit("ни один размеченный кадр не найден в индексе: разметка не "
-                             "от этой коллекции или файлы выпали как дубликаты")
+            raise SystemExit("No labeled frames in this index. Check the collection and duplicate exclusions")
         missed = [f for f in frames if f.missed_by_model]
         print(format_population(frames))
         if not missed:
-            raise SystemExit("модель не пропустила ни одного размеченного товара — "
-                             "мерить нечего")
+            raise SystemExit("The model missed no labeled products")
 
         sample = eye_sample(conn, missed, args.eye_sample, args.seed)
         if args.write_reasons:
@@ -671,9 +666,7 @@ def main() -> int:
         try:
             ranked = ranker(cfg, conn, args.index)(queries, WHOLE_RANKING)
         except search.EmbeddingsMissing as exc:
-            raise SystemExit(
-                f"ранжировать нечем ({exc.reason}): векторов модели {exc.model!r} в "
-                f"индексе нет — запустите `sorta junk`") from None
+            raise SystemExit(f"Cannot rank ({exc.reason}): missing vectors for {exc.model!r}. Run sorta junk") from None
 
         verdicts = all_verdicts(conn)
         rows = sweep(ranked, verdicts, [f.file_id for f in missed], depths, args.seed)

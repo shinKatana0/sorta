@@ -148,7 +148,7 @@ def main() -> None:
     db_path = str(cfg.raw.get("database"))
     rows = sample_rows(db_path, args.sample, args.seed)
     if not rows:
-        raise SystemExit("нет подходящих файлов в индексе — нечего мерить")
+        raise SystemExit("No eligible files in the index")
 
     settings = faces._settings(cfg)
 

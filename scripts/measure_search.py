@@ -451,8 +451,8 @@ def rank_variants(cfg: Config, conn, queries: list[str], depth: int = FUSION_DEP
             try:
                 ranked = rank_with(conn, search.encode_query(query, encoder), model, depth)
             except search.EmbeddingsMissing as exc:
-                print(f"  {variant} ({model}): ранжировать нечем ({exc.reason}) — "
-                      f"вариант не участвует", flush=True)
+                print(f"  {variant} ({model}): cannot rank ({exc.reason}). "
+                      "Skipping variant.", flush=True)
                 break
             out[query][variant] = ranked
             print(f"  ранжирование {variant}: «{query}» — {len(ranked)} кадров", flush=True)
@@ -480,8 +480,7 @@ def report_fusion(cfg: Config, conn, queries: list[str], args: argparse.Namespac
         return
     labels = load_labels(Path(args.labels)) if args.labels else {}
     if not labels:
-        raise SystemExit("для сравнения вариантов нужна разметка: --labels marks.json "
-                         "(сначала --fusion --write-labels)")
+        raise SystemExit("Comparing variants requires --labels marks.json. Run --fusion --write-labels first")
     for query, per_variant in variants.items():
         if query not in labels:
             continue
@@ -509,7 +508,7 @@ def main() -> None:  # pragma: no cover — I/O and the model
 
     queries = read_queries(args)
     if not queries:
-        raise SystemExit("нечего мерить: задайте --queries или --queries-file")
+        raise SystemExit("Specify --queries or --queries-file")
 
     cfg = load_config(args.config)
     conn = connect(cfg.database)
@@ -520,10 +519,7 @@ def main() -> None:  # pragma: no cover — I/O and the model
         try:
             results = rank_all(cfg, conn, queries, args.top)
         except search.EmbeddingsMissing as exc:
-            raise SystemExit(
-                f"нечего ранжировать ({exc.reason}): эмбеддингов этой модели в поисковом "
-                f"индексе нет — запустите `sorta junk` (features.search_index: true)"
-            ) from None
+            raise SystemExit(f"Cannot rank ({exc.reason}): model embeddings missing from search index. Run sorta junk with features.search_index: true") from None
 
         if args.write_labels:
             written = write_label_template(Path(args.write_labels), top_ids(results))

@@ -245,7 +245,7 @@ def parse_thresholds(text: str) -> list[float]:
     """"0,0.02,0.05" -> [0.0, 0.02, 0.05]. Sorted, deduplicated, never empty."""
     values = sorted({float(part) for part in text.replace(",", " ").split()})
     if not values:
-        raise SystemExit("--thresholds: пустая сетка")
+        raise SystemExit("--thresholds: empty grid")
     return values
 
 
@@ -274,7 +274,7 @@ def main() -> int:
     try:
         ids = photo_ids(conn)
         if not ids:
-            raise SystemExit("в индексе нет кадров с вердиктом photo — нечего мерить")
+            raise SystemExit("No frames classified as photo in the index")
         if args.stored:
             scored = stored_scores(conn, ids)
             source = "frame_quality.junk_score"
@@ -285,10 +285,7 @@ def main() -> int:
         conn.close()
 
     if not scored:
-        raise SystemExit(
-            "нет сохранённых CLIP-векторов для этих кадров — сначала нужен прогон "
-            "junk с features.store_embeddings (или --stored после прогона с "
-            "features.junk_rescue)")
+        raise SystemExit("No stored CLIP vectors. Run junk with features.store_embeddings or use --stored after a run with features.junk_rescue")
 
     if args.write_bands:
         written = write_band_template(

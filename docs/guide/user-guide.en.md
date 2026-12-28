@@ -2,16 +2,13 @@
 
 > Languages: **English** · [Русский](user-guide.ru.md) · [日本語](user-guide.ja.md)
 
-Sorta is a command‑line and local‑web tool that **indexes a large photo/video
-collection** (tested on 380 GB — 38,485 files) and **sorts the files into a
-new folder structure** — by **city/country**, by **person**, or by **event** — with
-full safety guarantees (dry‑run by default, a move journal, and one‑command undo).
+Sorta helps you find duplicates and organize a photo and video library by place, person or event. Work in a local web app or at the command line. A previous collection run covered 380 GB (38,485 files). This is an example, not a capacity limit.
 
 - **Local by default.** All ML models (faces, scene/text detection) run offline on
   your machine (GPU recommended). Nothing is uploaded unless you explicitly enable
   an online provider in the config.
-- **Your originals are never modified.** Sorting *moves* or *copies* files; EXIF is
-  never rewritten. With `--copy`/`--link` the originals stay exactly where they are.
+- **Sorting preserves file contents.** Sorting *moves* or *copies* files; EXIF is
+  never rewritten. With `--copy` the originals stay exactly where they are.
 - **Two ways to use it:** a guided **web UI** (`sorta ui`) or the **CLI**. They wrap
   the same engine — pick whichever you prefer.
 
@@ -48,13 +45,17 @@ full safety guarantees (dry‑run by default, a move journal, and one‑command 
 
 ## 2. Requirements
 
+Sorta reads HEIC and HEIF photos and generates JPEG previews. It does not re-encode your originals as HEIC.
+
+Face recognition is optional. If you select it during setup or run it for the first time, InsightFace may download the buffalo_l models (about 400 MB). The provider permits these weights for non-commercial research only. Without the models, you can still index photos, find duplicates and browse existing previews.
+
 | Component | Requirement |
 |---|---|
 | OS | Windows or Linux (see the note on macOS below) |
 | Python | 3.11 – 3.14 (`requires-python >=3.11,<3.15`) |
 | Package/env manager | [`uv`](https://docs.astral.sh/uv/) (recommended) or `pip` |
 | `exiftool` | **Required** for HEIC/RAW/video metadata (dates, GPS, orientation) — essentially any modern phone photo. Without it Sorta falls back to Pillow, which only reads JPEG/PNG/TIFF/WEBP and no video. |
-| Disk space | Enough for the new structure. `--copy` duplicates data (×N). `--link` (hardlinks) uses almost no extra space (same volume, NTFS/ext4/APFS). Plus the SQLite index and (optionally) thumbnails, both small relative to the photo collection. |
+| Disk space | Enough for the new structure. `--copy` duplicates data (×N). `sorta album` (hardlinks) uses almost no extra space (same volume, NTFS/ext4/APFS). Plus the SQLite index and (optionally) thumbnails, both small relative to the photo collection. |
 
 Sorta's ML backend (faces, CLIP/OCR for junk classification) is installed via one of
 two **mutually exclusive install profiles** — pick the one matching your hardware:
@@ -129,15 +130,14 @@ not a thing it can be told to run.
 
 Sorta's ML backend (faces, CLIP/OCR) needs exactly one hardware profile. `cpu` and
 `gpu` are **mutually exclusive** extras (`tool.uv.conflicts` in `pyproject.toml`) —
-install one, never both. What each combination actually resolves to (checked with
-`uv pip compile` on 2026‑07‑26):
+install one, never both. What each combination actually resolves to (from `uv.lock` for 0.7.0):
 
 | Extra | What gets installed |
 |---|---|
 | `cpu` | `torch==2.13.0+cpu`, `onnxruntime` |
 | `gpu` | `torch==2.13.0+cu130`, `onnxruntime-gpu` |
-| `gpu,vlm` | the `gpu` set + `transformers==4.51.3` |
-| `cpu,vlm` | the `cpu` set + `transformers==4.51.3` |
+| `gpu,vlm` | the `gpu` set + `transformers==5.27.1` |
+| `cpu,vlm` | the `cpu` set + `transformers==5.27.1` |
 
 `vlm` is the optional deep VLM classification tier (`vlm.enabled` / `--deep`,
 see §8); without it that tier silently falls back to the fast CLIP tier. `dev` adds
@@ -330,11 +330,7 @@ administrator rights), and works with no network afterwards — index, EXIF, geo
 duplicates, sorting by city. `exiftool` is bundled, so HEIC/RAW/video dates and GPS are
 read straight away.
 
-> ⚠️ **The installer is not signed.** Windows SmartScreen will say "Windows protected
-> your PC" — click **More info** → **Run anyway**. This is what an absent code‑signing
-> certificate looks like, not a verdict about the file. The release page publishes a
-> `sha256` beside the installer; `Get-FileHash sorta-<version>-setup.exe` prints the same
-> value if you want to compare before running it.
+> **The Windows installer is unsigned.** Microsoft Defender SmartScreen may warn you or block installation. Compare its SHA-256 with the published checksum before opening it. Keep Windows protections enabled. Before upgrading, close Sorta and back up `%APPDATA%\sorta` and any custom database location. Keep settings and models when uninstalling if you intend to reuse them.
 
 What it puts where:
 
@@ -2475,3 +2471,24 @@ a per-run flag: `--pets`/`--no-pets` on `sorta run` and `sorta junk` (§8).
 
 *Sorta keeps your originals safe and works locally. Review every plan before
 `--apply`, and use `sorta undo` if anything looks wrong.*
+
+## GeoStack
+
+Use two sample photos from a walk, one with GPS and one without. You can use Sorta without [GeoStack Windows](https://github.com/shinKatana0/GeoStack).
+
+1. Index the folder in Sorta 0.7.0. Filter by event if available and select both photos. Refresh the selection if it has changed.
+2. Choose **Export selection to GeoStack → Windows · original references**. Choose **Create a separate collection**, name it Walk, set **Output ZIP file** to a new `GeoStack-collection.zip` and click **Export selected**.
+3. In GeoStack Windows 0.5.6 choose **Open collection** and select the ZIP. Both photos belong to the collection. Only the geotagged photo has a map position. Check both with the GPS filters.
+4. To update, select the existing collection in Sorta, choose a fresh output path and import the new revision. Reopening the same revision does not duplicate entries. A newer revision replaces the previous selection.
+
+References require access to the original paths even offline. Moving the files or switching computers can break access. Exporting leaves originals unchanged. A reference ZIP can reveal local paths. Treat locations, names, people and events as private in every format.
+
+For local Android testing only, **Portable · offline previews** suggests `GeoStack-portable.zip`. **Large portable collection (.gscollection)** suggests `GeoStack-portable.gscollection`. Transfer the export and import it under **Collections**. Previews work offline without the originals. Sorta can reuse cached previews on subsequent exports. Keep the originals and allow disk space for the cache.
+
+| Export from Sorta | Windows | Android | Contents |
+| --- | --- | --- | --- |
+| Reference ZIP | Open | — | Local paths to originals |
+| Portable ZIP | — | Import | Previews |
+| `.gscollection` | — | Import | Streamed records and previews |
+
+No export replaces a backup of the originals. Names, GPS coordinates, people and events can identify someone even without the original files. Share only with trusted recipients. Sorta can reuse cached previews. Leave space for the cache, export and imported copy. Streaming reduces the need to read the whole file at once, but device limits still apply.

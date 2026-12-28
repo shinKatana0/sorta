@@ -447,14 +447,10 @@ def main() -> int:
     cfg = load_config(args.config)
     rows = unseen_rows(str(cfg.database))
     if not rows:
-        raise SystemExit(
-            "непросмотренная популяция пуста: в индексе нет строк с tier='vlm' и "
-            "source != 'vlm' — глубокий ярус на этой коллекции не запускался, "
-            "измерять нечего")
+        raise SystemExit("No rows with tier='vlm' and source != 'vlm'. The deep stage has not run on this collection")
     sample = take_sample(rows, args.sample, args.seed)
     if not sample:
-        raise SystemExit(f"популяция — {len(rows)} кадров, но ни одного файла нет на "
-                         f"диске: показывать модели нечего")
+        raise SystemExit(f"None of the {len(rows)} candidate frames exists on disk")
     print(f"непросмотренная популяция (tier='vlm', source != 'vlm'): {len(rows)} кадров")
     print(f"выборка: {len(sample)} кадров, seed {args.seed} (случайная, не первые по id)")
     print(f"модель: {cfg.vlm.model}, ~{SEC_PER_FRAME:.2f} с/кадр -> "

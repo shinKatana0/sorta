@@ -305,7 +305,7 @@ def full_classifier(model_name: str, max_edge: int,
     runtime = naming.shared_vlm(model_name)
     real = junk.vlm_classifier_from(runtime, max_edge=max_edge)
     if not isinstance(real, SplitVlmClassifier):
-        raise SystemExit("рантайм не отдал половины (SplitVlm) — мерить конвейер нечем")
+        raise SystemExit("The runtime did not return the SplitVlm stages needed for pipeline measurement")
 
     def classify_prepared(prepared: object) -> str:
         started = time.perf_counter()
@@ -442,12 +442,12 @@ def main() -> int:
     args = ap.parse_args()
 
     if any(w < 1 for w in args.workers):
-        raise SystemExit("--workers: потоков не меньше одного")
+        raise SystemExit("--workers: expected at least one worker")
 
     cfg = load_config(args.config)
     paths, origin = sample_paths(str(cfg.database), args.sample, args.seed)
     if not paths:
-        raise SystemExit("нет подходящих кадров в индексе — нечего мерить")
+        raise SystemExit("No eligible frames in the index")
     grid = sorted(dict.fromkeys(args.workers))
     _MODEL_NAME[0] = cfg.vlm.model
     mode = ("реальная модель" if args.full

@@ -331,7 +331,7 @@ class TestEveryWriteRouteIsAccountedFor(unittest.TestCase):
         self.assertEqual(
             ui._BUSY_EXEMPT_ROUTES,
             {"/api/process/cancel", "/api/sort/cancel", "/api/undo/cancel",
-             "/api/browse"})
+             "/api/browse", "/api/exchange/cancel"})
 
     def test_the_two_halves_of_the_guard_do_not_overlap(self):
         self.assertEqual(ui._BUSY_SELF_GUARDED_ROUTES & ui._BUSY_GUARDED_ROUTES, set())
@@ -342,6 +342,8 @@ class TestEveryWriteRouteIsAccountedFor(unittest.TestCase):
 # while busy, but they are given a real body anyway — the case asserts a REFUSAL, and a
 # refusal only means something if the request would otherwise have been carried out.
 _BODIES: dict[str, object] = {
+    "/api/exchange/cache/clear": {"output": "C:/synthetic.gscollection"},
+    "/api/exchange/export": {"selected": [], "output": "C:/synthetic.zip", "title": "Synthetic"},
     "/api/dupes/choice": {"group": [1], "keep_file_id": 1},
     "/api/dupes/choices": {"groups": [{"group": [1], "keep_file_id": 1}]},
     "/api/dupes/skip": {"group": [1]},

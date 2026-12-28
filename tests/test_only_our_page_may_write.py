@@ -41,6 +41,7 @@ from tests.test_ui_master_switch import _BODIES, _post_routes
 # folder picker) are added here — they act too, and a foreign page must not be able to
 # stop somebody's layout either.
 _ALL_BODIES: dict[str, object] = {
+    "/api/exchange/cancel": {},
     **_BODIES,
     "/api/process/cancel": {},
     "/api/sort/cancel": {},

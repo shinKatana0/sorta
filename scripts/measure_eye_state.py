@@ -33,7 +33,7 @@ applied the rotation, and then rotates a second time (`faces._apply_orientation`
 box is written in a sideways frame — while the gate pass of the same stage
 (`_decode_preview_for_faces`, PIL) and the sharpness crop of the junk stage (F155) work in
 the upright one. This run reports how often a stored box lands on a face it re-detects
-(`легли на бокс`), and takes its own boxes rather than trusting them: a phase 1 that crops
+and uses its own boxes instead of trusting stored coordinates. A first pass that crops
 an eye out of `faces.bbox` would crop empty sky on every rotated photograph. Nothing here
 touches that stage — the brief forbids it, and the finding belongs to whoever owns it.
 
@@ -55,7 +55,7 @@ classifier: `crop` answers each frame from a model trained without it (`folds`).
 
 "Cannot tell" is a third label, 17% of the sample, and it is counted the way the VLM
 baseline was counted: a fire on a frame the owner could not read is a false positive, not
-a free pass. The lenient column (`точн.+`) prints the other reading next to it, and the
+a free pass. The lenient column prints the alternative reading next to it, and the
 share of the population those frames represent is the ceiling on any recall here.
 
 Privacy: counts only. No path, no basename and no file id reaches the output — the rule of
@@ -176,8 +176,8 @@ RULES = (RULE_ANY, RULE_LARGEST)
 # 2. Precision no worse than the VLM's on the same frames. The baseline is not a constant
 #    here: it is computed from the same labelling in the same run, so the comparison
 #    survives a re-labelling.
-# 3. Recall at least three times the VLM's. "Заметно выше 9%" is the brief's bar; three
-#    times is the reading of it fixed before the run, and it is the same order as the gap
+# 3. Require recall at least three times the VLM baseline of 9%. The threshold
+#    was set before the run and is comparable with the gap
 #    between asking every frame (which all three variants do) and asking the uncertain
 #    band only (which is why the VLM's 51% on the frames it saw is 9% over the collection).
 MIN_LABELLED_CLOSED = 50
@@ -193,21 +193,21 @@ def read_labels(path: str) -> dict[int, str]:
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except OSError as exc:
-        raise SystemExit(f"{path}: файл разметки не читается ({exc})") from None
+        raise SystemExit(f"{path}: cannot read labels ({exc})") from None
     except ValueError as exc:
-        raise SystemExit(f"{path}: это не JSON ({exc})") from None
+        raise SystemExit(f"{path}: invalid JSON ({exc})") from None
     if not isinstance(raw, dict):
-        raise SystemExit(f"{path}: ожидается отображение id -> метка")
+        raise SystemExit(f"{path}: expected an ID-to-label mapping")
     out: dict[int, str] = {}
     for key, value in raw.items():
         if str(value) not in LABELS:
-            raise SystemExit(f"{path}: метка «{value}» не из набора {', '.join(LABELS)}")
+            raise SystemExit(f"{path}: invalid label {value}. Expected one of {', '.join(LABELS)}")
         try:
             out[int(key)] = str(value)
         except (TypeError, ValueError):
-            raise SystemExit(f"{path}: ключ «{key}» не похож на file_id") from None
+            raise SystemExit(f"{path}: invalid file_id key {key}") from None
     if not out:
-        raise SystemExit(f"{path}: разметка пуста — мерить не на чем")
+        raise SystemExit(f"{path}: empty labels")
     return out
 
 
@@ -494,7 +494,7 @@ def folds(labels: Sequence[str], count: int, seed: int) -> list[int]:
     crop rather than of the split.
     """
     if count < 2:
-        raise SystemExit(f"--folds: нужно хотя бы 2 части, получено {count}")
+        raise SystemExit(f"--folds: expected at least 2 folds, got {count}")
     rng = random.Random(seed)
     out = [0] * len(labels)
     for label in sorted(set(labels)):
@@ -604,8 +604,8 @@ def format_sample(layers: Sequence[Stratum], counts: Mapping[str, int]) -> str:
     total = sum(counts.values())
     share = counts.get(LABEL_CANNOT, 0) / total if total else 0.0
     lines.append(f"\nМетки: {labelled} (всего {total})")
-    lines.append(f"«не разглядеть» — {share:.0%} выборки; это потолок: кадр, который не "
-                 f"прочёл владелец,\n  не может быть уверенно показан срезом")
+    lines.append(f"Доля кадров с меткой «не разглядеть» — {share:.0%}. "
+                 "Если снимок нельзя оценить визуально, результат для него ненадёжен.")
     return "\n".join(lines)
 
 

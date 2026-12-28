@@ -6,13 +6,13 @@
 // threw and killed the rest of the script — every handler below it, Browse and Start
 // among them, was silently never wired. Nothing that reads the text can see that.
 const fs = require("fs");
-const path = process.argv[2] || "C:/repo/sorta/sorta/web/app/app.js";
+const path = process.argv[2] || require("path").resolve(__dirname, "../../sorta/web/app/app.js");
 const src = fs.readFileSync(path, "utf8");
 
 const made = new Set();
 function el(id) {
   return {
-    id, style: {}, dataset: {},
+    id, style: {}, dataset: {}, parentNode: { insertBefore() {} },
     classList: {
       toggle() {}, add() {}, remove() {},
       contains: (c) => c === "active" && id === "tab-overview",

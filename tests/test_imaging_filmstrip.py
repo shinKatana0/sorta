@@ -74,6 +74,48 @@ def counting_av_open(opened: list[str]):
     return counting
 
 
+class TestTransportTimestamps(unittest.TestCase):
+    def test_missing_time_base_falls_back_to_sequential_decode(self) -> None:
+        for base in (None, 0):
+            stream = SimpleNamespace(start_time=10, time_base=base)
+            container = SimpleNamespace(
+                seek=unittest.mock.Mock(),
+                decode=lambda _: iter([SimpleNamespace(time=t) for t in (0.0, 0.5)]),
+            )
+            self.assertEqual(imaging._decode_at(container, stream, 0.4).time, 0.5)
+            container.seek.assert_not_called()
+
+    def test_non_transport_stream_uses_its_presentation_origin(self) -> None:
+        stream = SimpleNamespace(start_time=100, time_base=Fraction(1, 100))
+        container = SimpleNamespace(
+            format=SimpleNamespace(name="mov"), seek=unittest.mock.Mock(),
+            decode=lambda _: iter([SimpleNamespace(time=t) for t in (1.0, 1.5)]),
+        )
+        self.assertEqual(imaging._decode_at(container, stream, 0.5).time, 1.5)
+        container.seek.assert_called_once_with(150, stream=stream)
+
+    def test_short_transport_stream_starts_at_keyframe(self) -> None:
+        stream = SimpleNamespace(start_time=148500, time_base=Fraction(1, 90000),
+                                 duration=360000, average_rate=8)
+        container = SimpleNamespace(
+            format=SimpleNamespace(name="mpegts"), seek=unittest.mock.Mock(),
+            decode=lambda _: iter([SimpleNamespace(time=t) for t in (1.65, 2.0, 2.15, 3.0)]),
+        )
+        frame = imaging._decode_at(container, stream, 0.4)
+        container.seek.assert_called_once_with(0, stream=stream)
+        self.assertEqual(frame.time, 2.15)
+
+    def test_long_transport_stream_keeps_bounded_seek(self) -> None:
+        stream = SimpleNamespace(start_time=90000, time_base=Fraction(1, 90000),
+                                 duration=9000000, average_rate=30)
+        container = SimpleNamespace(
+            format=SimpleNamespace(name="mpegts"), seek=unittest.mock.Mock(),
+            decode=lambda _: iter([]),
+        )
+        self.assertIsNone(imaging._decode_at(container, stream, 20.0))
+        container.seek.assert_called_once_with(1890000, stream=stream)
+
+
 class TestFrameCountSetting(unittest.TestCase):
     def test_default_and_env_override(self):
         with unittest.mock.patch.dict(os.environ, {}, clear=True):

@@ -550,7 +550,7 @@ def verdict(country: Level, city: Level) -> tuple[str, str]:
            f"{country.answer_rate * 100:.1f}%, город {city.accuracy * 100:.1f}% при "
            f"{city.answer_rate * 100:.1f}%")
     if country.passes and city.passes:
-        return "A", f"ИСХОД A: оформляем фичу отдельным брифом — {got} ({bars})"
+        return "A", f"ИСХОД A: оба критерия выполнены — {got} ({bars})"
     if country.passes:
         return "B", (f"ИСХОД B: пишем только страну (наследование по поездке F85a + "
                      f"подсказка в UI) — {got} ({bars})")
@@ -632,8 +632,7 @@ def load_cache(path: Path) -> tuple[list[Answer], dict]:
     """-> (answers, meta). A foreign version is an error, not a silently wrong table."""
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("version") != CACHE_VERSION:
-        raise SystemExit(f"{path}: кэш версии {data.get('version')}, ожидается "
-                         f"{CACHE_VERSION} — перемерить с --refresh")
+        raise SystemExit(f"{path}: cache version {data.get('version')}, expected {CACHE_VERSION}. Run again with --refresh")
     answers = [Answer(int(fid), str(true), str(pred), bool(sc), bool(sci), bool(hit),
                       bool(near), bool(text), bool(lab), float(sec))
                for fid, true, pred, sc, sci, hit, near, text, lab, sec in data["answers"]]
@@ -738,8 +737,7 @@ def main() -> None:
         db = args.db or str(cfg.database)
         rows = random_sample(existing(truth_rows(db)), args.sample, args.seed)
         if not rows:
-            raise SystemExit("нет файлов с confidence='exact_gps' и городом — "
-                             "сначала `sorta geo`")
+            raise SystemExit("No files with confidence='exact_gps' and a city. Run sorta geo first")
         by_cc = Counter(r["country"] for r in rows)
         print(f"выборка: {len(rows)} кадров с точной GPS-истиной, {len(by_cc)} стран(ы)")
         print("  " + ", ".join(f"{cc}:{n}" for cc, n in by_cc.most_common()))
@@ -759,7 +757,7 @@ def main() -> None:
             print(f"кэш записан: {cache} (только file_id, коды стран и флаги)")
 
     if not answers:
-        raise SystemExit("ни один кадр не декодировался — считать нечего")
+        raise SystemExit("No frames decoded successfully")
     print()
     print(format_report(answers, meta))
     print(format_country_table(country_table(answers)))

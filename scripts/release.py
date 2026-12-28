@@ -11,8 +11,9 @@ Release flow:
     1. bump `version` in pyproject.toml + `__version__` in sorta/__init__.py
     2. add a `## [X.Y.Z] - <date>` section to CHANGELOG.md
     3. python scripts/release.py check
-    4. commit, then: git tag -a vX.Y.Z -m ... && git push origin vX.Y.Z
-       gh release create vX.Y.Z --notes-file <(python scripts/release.py notes) --latest
+    4. Follow the README release checks before pushing reviewed source or tags.
+    5. Verify the signed-off installer and checksum before draft upload.
+    6. Compare draft downloads before publishing and verify public downloads again.
 """
 from __future__ import annotations
 

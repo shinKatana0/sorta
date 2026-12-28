@@ -88,7 +88,9 @@ Name: "{userappdata}\sorta"
 [Files]
 ; The payload as it was staged: the interpreter, `lib`, uv.exe, exiftool, the icon,
 ; the licence and the install manifest the wizard reads.
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+; uv project metadata and console launchers contain absolute build paths.
+; Installed shortcuts run the embedded interpreter with -m.
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\lib\bin\*,direct_url.json,*.pdb,*.pyc,*.log"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; The default profile is PUT IN PLACE rather than asked about - and it is
 ; `config.example.yaml` itself, not a second copy of its defaults that would drift
 ; away from it by the next release. `onlyifdoesntexist` + `uninsneveruninstall`:

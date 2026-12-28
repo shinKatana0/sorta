@@ -177,10 +177,10 @@ def load_before(path: Path) -> dict[int, str]:
                 file_id, verdict = row[0], row[1]
                 out[int(file_id)] = str(verdict)
     else:
-        raise SystemExit(f"{path}: не похоже на снимок media_class "
-                         f"(ожидается список строк или отображение id -> вердикт)")
+        raise SystemExit(f"{path}: invalid media_class snapshot "
+                         f"(expected a list of rows or a mapping from ID to verdict)")
     if not out:
-        raise SystemExit(f"{path}: снимок пуст — сравнивать не с чем")
+        raise SystemExit(f"{path}: empty snapshot, nothing to compare")
     return out
 
 
@@ -256,8 +256,8 @@ def recommend(rows: list[CurveRow], current: float) -> tuple[str, str]:
     base = baseline_row(rows, current)
     higher = [r for r in rows if r.threshold > base.threshold]
     if not higher:
-        return "C", (f"выше текущего порога {base.threshold:.2f} в сетке ничего нет — "
-                     f"сравнивать не с чем")
+        return "C", (f"the grid has no value above {base.threshold:.2f}, "
+                     f"nothing to compare")
     good = [r for r in higher
             if benefit_kept(base, r) >= MIN_BENEFIT_KEPT
             and population_cut(base, r) >= MIN_POPULATION_CUT]
@@ -265,18 +265,18 @@ def recommend(rows: list[CurveRow], current: float) -> tuple[str, str]:
         best = max(higher, key=lambda r: (population_cut(base, r) >= MIN_POPULATION_CUT,
                                           benefit_kept(base, r)))
         return "C", (
-            f"ни один порог не берёт оба критерия (лучший — {best.threshold:.2f}: "
-            f"пользы сохраняется {benefit_kept(base, best):.1%} при "
-            f"{MIN_BENEFIT_KEPT:.0%}, популяция сокращается "
-            f"{population_cut(base, best):.1%} при {MIN_POPULATION_CUT:.0%}): "
-            f"гейт настроен хорошо, порог {base.threshold:.2f} остаётся, тему закрываем")
+            f"no threshold meets both targets (best: {best.threshold:.2f}, "
+            f"retained benefit {benefit_kept(base, best):.1%} vs "
+            f"{MIN_BENEFIT_KEPT:.0%}, candidate count drops by "
+            f"{population_cut(base, best):.1%} vs {MIN_POPULATION_CUT:.0%}). "
+            f"The gate is well tuned. Keep {base.threshold:.2f}.")
     pick = max(good, key=lambda r: population_cut(base, r))
     saved_min = (base.seconds - pick.seconds) / 60.0
     return "A", (
-        f"порог {pick.threshold:.2f} берёт оба критерия (пользы сохраняется "
-        f"{benefit_kept(base, pick):.1%} при {MIN_BENEFIT_KEPT:.0%}, популяция "
-        f"сокращается {population_cut(base, pick):.1%} при {MIN_POPULATION_CUT:.0%}, "
-        f"экономия ~{saved_min:.0f} мин): рекомендуем naming.product_candidate_min "
+        f"threshold {pick.threshold:.2f} meets both targets (retained benefit "
+        f"{benefit_kept(base, pick):.1%} vs {MIN_BENEFIT_KEPT:.0%}, candidate count "
+        f"drops by {population_cut(base, pick):.1%} vs {MIN_POPULATION_CUT:.0%}, "
+        f"saves ~{saved_min:.0f} min). Recommended naming.product_candidate_min "
         f"{base.threshold:.2f} -> {pick.threshold:.2f}")
 
 
@@ -289,10 +289,10 @@ def format_table(rows: list[CurveRow], total: int, current: float) -> str:
     base = baseline_row(rows, current)
     out = [
         "=" * 104,
-        f"ГЕЙТ КАНДИДАТОВ VLM: порог -> популяция -> польза -> время "
-        f"({total} кадров в коллекции)",
-        f"{'порог':>6} {'кандидатов':>19} {'популяция':>10} {'польза':>17} "
-        f"{'потеряно':>9} {'из них док':>11} {'время яруса':>14}",
+        f"VLM CANDIDATE GATE: threshold -> candidates -> benefit -> time "
+        f"({total} frames in collection)",
+        f"{'cutoff':>6} {'candidates':>19} {'population':>10} {'benefit':>17} "
+        f"{'lost':>9} {'docs lost':>11} {'stage time':>14}",
     ]
     for r in sorted(rows, key=lambda x: x.threshold):
         mark = "*" if r is base else " "
@@ -303,18 +303,18 @@ def format_table(rows: list[CurveRow], total: int, current: float) -> str:
             f"{cut:>+9.1%} "
             f"{r.kept:>9d} ({benefit_kept(base, r):>6.1%}) "
             f"{r.lost:>9d} {r.documents_lost:>11d} "
-            f"{r.seconds / 60.0:>11.0f} мин"
+            f"{r.seconds / 60.0:>11.0f} min"
         )
     out.append("=" * 104)
-    out.append(f"* — порог из конфига (naming.product_candidate_min), {SEC_PER_FRAME:.2f} "
-               f"с/кадр по замеру 2026-07-28")
-    out.append("«популяция» и «польза» — против строки с *; ниже неё польза недосчитана: "
-               "кадры под\nтекущим порогом модель никогда не видела, и менять их вердикт "
-               "было некому.")
+    out.append(f"* configured threshold (naming.product_candidate_min), {SEC_PER_FRAME:.2f} "
+               f"s/frame measured on 2026-07-28")
+    out.append("Population and benefit are relative to *. Lower thresholds underestimate "
+               "benefit because the model never evaluated frames below the configured cutoff "
+               "and could not change their verdicts.")
     unknown = max((r.unknown for r in rows), default=0)
     if unknown:
-        out.append(f"нет базы для сравнения: {unknown} кандидат(ов) отсутствуют в снимке "
-                   f"«до» — в пользу не считаются")
+        out.append(f"no baseline for comparison: {unknown} candidates missing from the "
+                   "initial snapshot are excluded from benefit estimates")
     return "\n".join(out)
 
 
@@ -326,28 +326,28 @@ def format_losses(rows: list[CurveRow], current: float) -> str:
     document a document.
     """
     base = baseline_row(rows, current)
-    lines = [f"ЧТО ТЕРЯЕТСЯ (изменения вердикта, которые порог отдаёт; база — "
-             f"{base.threshold:.2f}, изменений {base.changed_total}):"]
+    lines = [f"LOSSES (verdict changes lost at each threshold, baseline "
+             f"{base.threshold:.2f}, changes {base.changed_total}):"]
     for r in sorted(rows, key=lambda x: x.threshold):
         if r.threshold <= base.threshold or not r.lost:
             continue
-        lines.append(f"  {r.threshold:.2f}: потеряно {r.lost} из {base.changed_total}")
+        lines.append(f"  {r.threshold:.2f}: lost {r.lost} of {base.changed_total}")
         for (was, now), count in sorted(r.lost_pairs.items(), key=lambda kv: (-kv[1], kv[0])):
             lines.append(f"{'':>8}{was} -> {now}: {count}")
     if len(lines) == 1:
-        lines.append("  (выше базового порога ничего не теряется)")
+        lines.append("  (no losses above the baseline)")
     hit = first_document_loss(rows, base)
     lines.append(
-        f"первый потерянный документ: порог {hit.threshold:.2f} "
-        f"({hit.documents_lost} шт.) — это личные бумаги в папке города, не «чуть хуже "
-        f"разложено»" if hit else
-        "первый потерянный документ: ни на одном пороге сетки документы не теряются")
+        f"first document lost at threshold {hit.threshold:.2f} "
+        f"({hit.documents_lost} lost). This may put personal documents "
+        "into a city folder." if hit else
+        "no grid threshold loses a document")
     return "\n".join(lines)
 
 
 def format_outcome(rows: list[CurveRow], current: float) -> str:
     letter, why = recommend(rows, current)
-    return f"ИСХОД {letter}: {why}"
+    return f"OUTCOME {letter}: {why}"
 
 
 def sample_rows(db_path: str, n: int | None, seed: int) -> list[sqlite3.Row]:
@@ -438,7 +438,7 @@ def parse_thresholds(text: str) -> list[float]:
     """"0.3,0.4,0.5" -> [0.3, 0.4, 0.5]. Sorted, deduplicated, never empty."""
     values = sorted({float(part) for part in text.replace(",", " ").split()})
     if not values:
-        raise SystemExit("--thresholds: пустая сетка")
+        raise SystemExit("--thresholds: empty grid")
     return values
 
 
@@ -462,12 +462,12 @@ def main() -> int:
     before = load_before(Path(args.before))
     rows = sample_rows(str(cfg.database), args.sample, args.seed)
     if not rows:
-        raise SystemExit("в индексе нет классифицированных кадров — нечего мерить")
+        raise SystemExit("no classified frames in the index to measure")
     answered = sum(1 for r in rows if r["source"] == "vlm")
-    print(f"коллекция: {len(rows)} кадров, снимок «до»: {len(before)} строк, "
-          f"ответов модели в БД (source='vlm'): {answered}")
-    print(f"сетка: {', '.join(f'{t:g}' for t in thresholds)}, "
-          f"текущий порог: {current:g}")
+    print(f"collection: {len(rows)} frames, initial snapshot: {len(before)} rows, "
+          f"model answers in database (source='vlm'): {answered}")
+    print(f"grid: {', '.join(f'{t:g}' for t in thresholds)}, "
+          f"current threshold: {current:g}")
 
     frames = measure(cfg, rows, before)
     rows_out = sweep(frames, thresholds)

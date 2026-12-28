@@ -307,7 +307,7 @@ def main() -> int:
     cfg = load_config(args.config)
     paths, origin = sample_paths(str(cfg.database), args.sample, args.seed)
     if not paths:
-        raise SystemExit("нет подходящих кадров в индексе — нечего мерить")
+        raise SystemExit("No eligible frames in the index")
     workers = args.workers or cfg.vlm.workers
     print(f"выборка: {len(paths)} кадров — {origin}")
     print(f"модель: {cfg.vlm.model}, потоков подготовки: {workers}")

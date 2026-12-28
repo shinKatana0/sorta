@@ -154,9 +154,7 @@ def ranking(cfg: Config, conn: sqlite3.Connection, ids: list[int],
     model = junk.embedding_model(naming_settings(cfg))
     vectors = junk.read_clip_embeddings(conn, model, ids)
     if not vectors:
-        raise SystemExit(
-            "в clip_embeddings нет векторов текущей модели — сначала нужен прогон "
-            "junk с features.store_embeddings")
+        raise SystemExit("No vectors for this model in clip_embeddings. Run junk with features.store_embeddings first")
     encoder = junk.clip_text_encoder(naming_settings(cfg))
     features = junk.unit_rows(
         np.asarray(encoder(list(detect.ANIMAL_QUERY_PROMPTS)), dtype=np.float32))
@@ -191,7 +189,7 @@ def run_detector(conn: sqlite3.Connection, paths: dict[int, str], candidates: li
                 found = detect.animal_boxes(list(detector(paths[file_id])),
                                             detect.STORE_FLOOR)
             except Exception as exc:  # noqa: BLE001 — one frame, not the measurement
-                print(f"  кадр file_id={file_id} не разобран ({exc}) — пропускаю")
+                print(f"  Skipping file_id={file_id}: frame analysis failed ({exc})")
                 continue
             best = detect.best_animal(found, s.threshold)
             conn.execute(junk._DETECTIONS_UPSERT, (
@@ -340,7 +338,7 @@ def write_sample(path: Path, candidates: list[int], per_band: int, seed: int) ->
 def parse_grid(text: str) -> tuple[float, ...]:
     values = tuple(sorted({float(part) for part in text.replace(",", " ").split()}))
     if not values:
-        raise SystemExit("--thresholds: пустая сетка")
+        raise SystemExit("--thresholds: empty grid")
     return values
 
 
@@ -372,7 +370,7 @@ def main() -> int:  # pragma: no cover — the driver; the tables above are what
     try:
         paths = population(conn)
         if not paths:
-            raise SystemExit("в индексе нет кадров с вердиктом photo — нечего мерить")
+            raise SystemExit("No frames classified as photo in the index")
         candidates = ranking(cfg, conn, list(paths), max(depths))
         if args.write_sample:
             written = write_sample(Path(args.write_sample), candidates,

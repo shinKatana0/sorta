@@ -607,7 +607,7 @@ def main() -> int:  # pragma: no cover — the driver; the tables above are what
 
     depths = tuple(sorted({int(part) for part in args.depths.replace(",", " ").split()}))
     if not depths:
-        raise SystemExit("--depths: пустая сетка")
+        raise SystemExit("--depths: empty grid")
     cfg = load_config(args.config)
     labels = read_labels(args.labels)
 
@@ -615,7 +615,7 @@ def main() -> int:  # pragma: no cover — the driver; the tables above are what
     try:
         frames = read_frames(conn)
         if not frames:
-            raise SystemExit("в индексе нет канонических фотографий — нечего мерить")
+            raise SystemExit("No canonical photos in the index")
         print(f"коллекция: {len(frames)} кадров, размечено {len(labels)}")
         print()
         print(format_population(population_table(frames)))
@@ -628,9 +628,7 @@ def main() -> int:  # pragma: no cover — the driver; the tables above are what
         conn.close()
 
     if not vectors:
-        raise SystemExit(
-            "нет сохранённых CLIP-векторов для этих кадров — сначала нужен прогон junk "
-            "с features.store_embeddings")
+        raise SystemExit("No stored CLIP vectors for these frames. Run junk with features.store_embeddings first")
 
     features = text_features(cfg)
     # Ranked to the full depth of the population once: the tables take their own heads of

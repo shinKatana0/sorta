@@ -477,6 +477,8 @@ a1.7 1.7 0 0 0-1.56 1z"/></svg>
 <p id="search-kind-hint" class="process-intro">{{search_ranking_hint}}</p>
 <div id="search-other" class="album-controls"></div>
 <div id="search-album" class="album-controls"></div>
+<button type="button" id="exchange-select-person" class="btn btn-ghost btn-sm" hidden>{{exchange_select_person}}</button>
+<span id="exchange-select-person-status" role="status"></span>
 <div id="search-grid" class="slice-grid"></div>
 <div class="process-actions">
 <button type="button" id="search-more-btn" class="btn btn-ghost" style="display:none">{{slice_load_more}}</button>
@@ -586,6 +588,48 @@ a1.7 1.7 0 0 0-1.56 1z"/></svg>
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
      stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
 {{back_to_top}}</button>
+<div id="exchange-dialog" class="reset-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="exchange-heading">
+<div class="reset-dialog-box exchange-dialog-box">
+<h2 id="exchange-heading">{{exchange_export_selection}}</h2>
+<p id="exchange-count"></p>
+<p class="override-hint">{{exchange_selection_hint}}</p>
+<label for="exchange-profile">{{exchange_profile}}</label>
+<select id="exchange-profile">
+<option value="large">{{exchange_large}}</option>
+<option value="references">{{exchange_references}}</option>
+<option value="previews">{{exchange_portable}}</option>
+</select>
+<div id="exchange-quality-section" hidden>
+<label for="exchange-quality">{{exchange_quality}}</label>
+<select id="exchange-quality">
+<option value="compact">{{exchange_compact}}</option>
+<option value="balanced" selected>{{exchange_balanced}}</option>
+<option value="high">{{exchange_high}}</option>
+</select>
+<p id="exchange-estimate"></p>
+<p id="exchange-cache" aria-live="polite"></p>
+<button type="button" id="exchange-cache-clear" class="btn btn-ghost" hidden>{{exchange_cache_clear}}</button>
+</div>
+<label for="exchange-collection">{{exchange_collection}}</label>
+<select id="exchange-collection"><option value="">{{exchange_new_collection}}</option></select>
+<label for="exchange-title">{{exchange_title}}</label>
+<input id="exchange-title" type="text" maxlength="1024" placeholder="{{exchange_title}}">
+<label for="exchange-output">{{exchange_output}}</label>
+<div class="process-path-row">
+<input id="exchange-output" type="text" placeholder="{{exchange_output_placeholder}}">
+<button type="button" id="exchange-browse" class="btn btn-ghost">{{process_browse_button}}</button>
+</div>
+<p id="exchange-free"></p>
+<progress id="exchange-progress" max="1" value="0" hidden></progress>
+<p id="exchange-status" role="status" aria-live="polite"></p>
+<details id="exchange-issues" hidden><summary>{{exchange_missing_details}}</summary><ul id="exchange-issues-list"></ul></details>
+<div class="reset-dialog-actions">
+<button type="button" id="exchange-close" class="btn btn-ghost">{{exchange_close}}</button>
+<button type="button" id="exchange-cancel" class="btn btn-ghost" disabled>{{exchange_cancel}}</button>
+<button type="button" id="exchange-start" class="btn btn-primary">{{exchange_export}}</button>
+</div>
+</div>
+</div>
 <div id="reset-dialog" class="reset-dialog" hidden>
 <div class="reset-dialog-box">
 <p class="reset-dialog-text">{{process_reset_confirm}}</p>

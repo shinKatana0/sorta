@@ -389,7 +389,7 @@ class TestEmptyPopulation(unittest.TestCase):
     def test_an_empty_population_stops_with_a_message(self):
         with self.assertRaises(SystemExit) as caught:
             self.run_main()
-        self.assertIn("глубокий ярус", str(caught.exception))
+        self.assertIn("The deep stage has not run", str(caught.exception))
 
     def test_a_population_with_no_files_left_on_disk_stops_too(self):
         conn = connect(self.db)
@@ -405,7 +405,7 @@ class TestEmptyPopulation(unittest.TestCase):
         conn.commit()
         with self.assertRaises(SystemExit) as caught:
             self.run_main()
-        self.assertIn("нет на диске", str(caught.exception))
+        self.assertIn("None of the 1 candidate frames exists on disk", str(caught.exception))
 
     def test_an_empty_tally_prints_a_report_instead_of_crashing(self):
         t = tally([], population=0)

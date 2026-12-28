@@ -1,6 +1,6 @@
 [project]
 name = "sorta"
-version = "0.6.0"
+version = "0.7.0"
 description = "Index and sort a large photo collection by city, person, or event"
 readme = "README.md"
 license = "MIT"
@@ -12,7 +12,7 @@ dependencies = [
     "typer>=0.12",
     "rich>=13.7",
     "pyyaml>=6.0",
-    "pillow>=10.0",
+    "pillow>=13.0.0",
     "blake3>=0.4",
     "imagehash>=4.3",
     "pyexiftool>=0.5",
@@ -22,7 +22,7 @@ dependencies = [
     "hdbscan>=0.8.44",
     "numpy>=2.4.6",
     "open-clip-torch>=3.3.0",
-    "pillow-heif>=1.4.0",
+    "pillow-heif>=1.9.0",
     "easyocr>=1.7.2",
     # F74/F80: one frame out of a video, so clips get a tile in the web app. Was used
     # without being declared — it happened to be present in the dev venv (pulled in
@@ -42,7 +42,7 @@ dev = ["pytest>=8.0", "ruff>=0.4", "mypy>=1.10", "pytest-cov>=5.0", "pytest-xdis
 # dependencies; install `uv sync --extra vlm` when naming.vlm_enabled: true.
 # Without it the code lazily falls back to the fast tier (CLIP) — see the graceful
 # fallback in junk.py.
-vlm = ["transformers>=4.49,<4.52", "accelerate>=0.34", "qwen-vl-utils>=0.0.8"]
+vlm = ["transformers>=5.27.1,<6", "accelerate>=1.16", "qwen-vl-utils>=0.0.8"]
 # F207: the tray icon of the INSTALLED application. Opt-in for the same reason `vlm` is
 # — somebody who installs sorta as a library or runs it from a terminal has no use for
 # an indicator, and a windowing dependency in the base list would be paid for by every
@@ -119,6 +119,7 @@ artifacts = ["sorta/data/geo/*.tsv", "sorta/web/*.html", "sorta/web/*.css",
 # different hardware). conflicts forces uv to resolve them in separate forks, which
 # is what lets tool.uv.sources below pick a different torch index per extra.
 [tool.uv]
+constraint-dependencies = ['filelock>=4.7.0', 'certifi>=2026.11.20', 'urllib3>=2.8.1', 'setuptools>=84.2.1']
 conflicts = [
     [
         { extra = "cpu" },
@@ -145,7 +146,9 @@ version = "1.0.1"
 requires-dist = [
     "numpy",
     "onnx",
-    "opencv-python",
+    # EasyOCR also uses cv2. Both wheels install the same module, with
+    # different native libraries. Sorta does not use OpenCV GUI calls.
+    "opencv-python-headless",
     "tqdm",
     "requests",
     "scipy",

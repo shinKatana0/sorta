@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import unittest
 import unittest.mock
+from contextlib import closing
 from pathlib import Path
 
 from sorta import relocate as R
@@ -251,15 +252,21 @@ class TestEveryColumnThatHoldsAPathIsCovered(unittest.TestCase):
             names = ", ".join(f'"{name}"' for name, _ in columns)
             values = []
             for name, declared in columns:
-                if R._is_text(declared):
+                if (table, name) == ("exchange_collections", "profile"):
+                    values.append("previews")
+                elif R._is_text(declared):
                     values.append(f"{self.old.as_posix()}/{table}_{name}.jpg")
                     filled += 1
                 elif "INT" in declared.upper() or "REAL" in declared.upper():
                     values.append(1)
                 else:
                     values.append(b"\x00")
-            conn.execute(f'INSERT INTO "{table}" ({names}) VALUES '
-                         f'({", ".join("?" * len(values))})', values)
+            if conn.execute(f'SELECT 1 FROM "{table}" WHERE rowid=1').fetchone():
+                assignments = ", ".join(f'"{name}"=?' for name, _ in columns)
+                conn.execute(f'UPDATE "{table}" SET {assignments} WHERE rowid=1', values)
+            else:
+                conn.execute(f'INSERT INTO "{table}" ({names}) VALUES '
+                             f'({", ".join("?" * len(values))})', values)
         conn.commit()
         return filled
 
@@ -278,30 +285,27 @@ class TestEveryColumnThatHoldsAPathIsCovered(unittest.TestCase):
             conn.close()
 
     def test_no_text_value_anywhere_is_left_under_the_old_prefix(self):
-        conn = connect(self.db)
-        filled = self.fill_every_text_column(conn)
-        conn.close()
+        with closing(connect(self.db)) as conn:
+            filled = self.fill_every_text_column(conn)
         self.assertGreater(filled, 40)
         plan = R.relocate(self.db, self.old, self.new, apply=True)
         self.assertEqual(plan.rows, filled)
         self.assertEqual(self.left_behind(), [])
 
     def test_a_column_added_after_this_test_was_written_is_moved_too(self):
-        conn = connect(self.db)
-        self.fill_every_text_column(conn)
-        conn.execute("ALTER TABLE files ADD COLUMN thumb_path TEXT")
-        conn.execute("CREATE TABLE sidecars (file_id INTEGER, sidecar TEXT)")
-        conn.execute("UPDATE files SET thumb_path = ?", (str(self.old / "thumb.jpg"),))
-        conn.execute("INSERT INTO sidecars VALUES (1, ?)", (str(self.old / "a.xmp"),))
-        conn.commit()
-        conn.close()
+        with closing(connect(self.db)) as conn:
+            self.fill_every_text_column(conn)
+            conn.execute("ALTER TABLE files ADD COLUMN thumb_path TEXT")
+            conn.execute("CREATE TABLE sidecars (file_id INTEGER, sidecar TEXT)")
+            conn.execute("UPDATE files SET thumb_path = ?", (str(self.old / "thumb.jpg"),))
+            conn.execute("INSERT INTO sidecars VALUES (1, ?)", (str(self.old / "a.xmp"),))
+            conn.commit()
         R.relocate(self.db, self.old, self.new, apply=True)
         self.assertEqual(self.left_behind(), [])
 
     def test_the_sweep_goes_red_when_one_column_is_missed(self):
-        conn = connect(self.db)
-        self.fill_every_text_column(conn)
-        conn.close()
+        with closing(connect(self.db)) as conn:
+            self.fill_every_text_column(conn)
         keep = R.text_columns
 
         def without_manual_places(c):

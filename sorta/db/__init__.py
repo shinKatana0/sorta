@@ -124,23 +124,30 @@ def _migrate(conn: sqlite3.Connection) -> None:
     # v29 (cluster_state, F212) — a new table, created by executescript below. An upgraded
     # database has no row in it, which reads as "never clustered": the first run after the
     # upgrade clusters exactly as it always did and writes the fingerprint on the way out.
+    if version == 30 and "profile" not in {row[1] for row in conn.execute("PRAGMA table_info(exchange_collections)")}:
+        conn.execute("ALTER TABLE exchange_collections ADD COLUMN profile TEXT NOT NULL DEFAULT 'references' CHECK(profile IN ('references','previews'))")
 
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
+    previous = conn.execute("PRAGMA user_version").fetchone()[0]
     _migrate(conn)
     conn.executescript(SCHEMA)
+    if previous < 30:
+        identity = "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(6))))"
+        conn.execute("INSERT OR IGNORE INTO exchange_row_tokens SELECT id," + identity + ",1 FROM files")
+        conn.commit()
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
-# F93: the ONE table "start over" spares. A reset is about the user's files; the name
+# Geographic cache and export lineage have lifetimes independent of indexed rows. A reset is about the user's files; the name
 # of a point on the map does not depend on which files are lying around, and re-asking
 # Nominatim for it costs ~10 minutes of network per collection. An explicit exception
 # list, not "every table in sqlite_master": a new table must be wiped by default, and
 # surviving a reset has to be a deliberate decision per table.
-_KEPT_ON_RESET = ("geo_cache",)
+_KEPT_ON_RESET = ("geo_cache", "exchange_collections", "exchange_exports")
 
 
 def reset_index(conn: sqlite3.Connection, *, clear_geo: bool = False) -> None:
@@ -157,7 +164,7 @@ def reset_index(conn: sqlite3.Connection, *, clear_geo: bool = False) -> None:
     sees a wrong city presses "Start over" expecting to redo everything from nothing —
     without the flag they would get the very same wrong city back.
     """
-    kept = () if clear_geo else _KEPT_ON_RESET
+    kept = tuple(name for name in _KEPT_ON_RESET if name != "geo_cache" or not clear_geo)
     with conn:
         conn.execute("PRAGMA foreign_keys = OFF")
         tables = [r["name"] for r in conn.execute(

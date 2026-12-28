@@ -176,7 +176,7 @@ class TestSliceSelection(ReviewTestBase):
         item = self.review("?slice=blurred")["items"][0]
         self.assertEqual(set(item), {"file_id", "name", "date", "src_dir", "src_path",
                                      "sharpness", "width", "height", "action",
-                                     "thumb_url", "video"})
+                                     "thumb_url", "video", "exchange_token"})
         self.assertEqual(item["file_id"], fid)
         self.assertEqual(item["name"], "blur.jpg")
         self.assertEqual(item["src_dir"], "holiday")

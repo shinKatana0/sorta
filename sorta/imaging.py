@@ -578,12 +578,17 @@ def _rotate_frame(img: Image.Image, rotation: int) -> Image.Image:
 
 
 def _decode_at(container: Any, stream: Any, target: float) -> Any | None:
-    """Seek to `target` seconds, decode forward to the first frame at/after it.
-
-    Shared with the filmstrip, whose frame 0 IS the F74 preview.
-    """
+    """Decode at a relative time, retaining the first keyframe in short transport streams."""
     try:
-        container.seek(int(target / stream.time_base), stream=stream)
+        start = getattr(stream, "start_time", None) or 0
+        position = start + int(target / stream.time_base)
+        target += float(start * stream.time_base)
+        if getattr(getattr(container, "format", None), "name", None) == "mpegts":
+            rate = getattr(stream, "average_rate", None)
+            duration = _duration_seconds(container, stream)
+            if rate and duration and 0 < rate * duration <= _VIDEO_MAX_DECODED_FRAMES:
+                position = min(0, start)
+        container.seek(position, stream=stream)
     except Exception:
         # A container that cannot seek still decodes from the start.
         pass
@@ -596,25 +601,30 @@ def _decode_at(container: Any, stream: Any, target: float) -> Any | None:
     return frame
 
 
-def _grab_frame(av: ModuleType, path: str | Path) -> Image.Image | None:
+def _grab_frame(av: ModuleType, path: str | Path, max_pixels: int | None = None) -> Image.Image | None:
     """One representative frame, rotated; AV failures propagate to _extract_video_frame."""
     with av.open(str(path)) as container:
         stream = container.streams.video[0]  # IndexError on an audio-only file
-        stream.thread_type = "AUTO"
+        if max_pixels is not None:
+            if not 0 < stream.width * stream.height <= max_pixels:
+                return None
+            stream.thread_count = 1
+        else:
+            stream.thread_type = "AUTO"
         frame = _decode_at(container, stream, _target_seconds(container, stream))
-        if frame is None:
+        if frame is None or (max_pixels is not None and frame.width * frame.height > max_pixels):
             return None
         return _rotate_frame(frame.to_image(), _frame_rotation(frame, stream))
 
 
-def _extract_video_frame(path: str | Path) -> Image.Image | None:
+def _extract_video_frame(path: str | Path, *, max_pixels: int | None = None) -> Image.Image | None:
     """A preview-worthy frame of a video file, or None. Never raises."""
     av = _import_av()
     if av is None:
         return None
     with _video_gate():
         try:
-            return _grab_frame(av, path)
+            return _grab_frame(av, path) if max_pixels is None else _grab_frame(av, path, max_pixels)
         except Exception:
             # Corrupt, truncated, unsupported, no video stream, any PyAV error: the
             # contract of decode_rgb_preview is None, never an exception.

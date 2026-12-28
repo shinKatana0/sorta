@@ -934,8 +934,8 @@ def call_outcome(stats: list[CallStats]) -> tuple[bool, str]:
                       f"x{call_speedup(base, pick):.2f} на изображение "
                       f"({pick.sec_per_image:.3f} с против {base.sec_per_image:.3f} с), "
                       f"разобрано {pick.parsed}/{pick.asked} против "
-                      f"{base.parsed}/{base.asked}; продуктовую фичу можно заводить, "
-                      f"зная цифры")
+                      f"{base.parsed}/{base.asked}. "
+                      "Порог ускорения достигнут")
     best = max(bigger, key=lambda s: call_speedup(base, s))
     return False, (f"выигрыша нет: лучший — {best.batch} изображений в вызове, "
                    f"x{call_speedup(base, best):.2f} при пороге x{MIN_SPEEDUP:.2f}, "
@@ -1074,12 +1074,12 @@ def main() -> int:
     args = build_parser().parse_args()
 
     if any(batch < 1 for batch in args.batch):
-        raise SystemExit("--batch: размер батча не меньше 1")
+        raise SystemExit("--batch: expected a batch size of at least 1")
 
     cfg = load_config(args.config)
     paths, origin = sample_paths(str(cfg.database), args.sample, args.seed)
     if not paths:
-        raise SystemExit("нет подходящих кадров в индексе — нечего мерить")
+        raise SystemExit("No eligible frames in the index")
     if args.per_call:
         return run_per_call(cfg, args.batch, paths, origin)
 

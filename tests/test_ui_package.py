@@ -34,7 +34,7 @@ from sorta import ui
 
 _PKG = Path(ui.__file__).resolve().parent
 _TABS = ("common", "layout", "slices", "review", "overview", "moves", "process",
-         "page", "strings")
+         "page", "strings", "exchange")
 
 # A hand-written sample of what the suite and the CLI actually reach for through
 # `sorta.ui`. Test 1 below covers everything mechanically; this list is here so the

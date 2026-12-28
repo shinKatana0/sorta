@@ -207,7 +207,7 @@ def run_frame(upscale: restore.UpscaleFn, path: Path, file_id: int,
         return FrameRun(file_id=file_id, population=population, max_edge=max_edge,
                         source_size=size, input_size=(0, 0), output_size=(0, 0),
                         weight_bytes=0, seconds=0.0,
-                        error="кадр не читается"), None
+                        error="Cannot read frame"), None
     try:
         processed = upscale(image)
     except Exception as exc:  # noqa: BLE001 — out of memory IS one of the answers
@@ -518,7 +518,7 @@ def main() -> int:  # pragma: no cover — needs the weights and a collection
     frames = sample_frames(str(cfg.database), args.sample, args.seed)
     total = sum(len(v) for v in frames.values())
     if not total:
-        raise SystemExit("в индексе нет подходящих кадров — мерить нечего")
+        raise SystemExit("No eligible frames in the index")
     print(f"модель: {cfg.features.restore_model}")
     print(f"предел в конфиге: features.restore_max_edge = {cfg.features.restore_max_edge}")
     for population in POPULATIONS:
