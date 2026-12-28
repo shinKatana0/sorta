@@ -1,4 +1,4 @@
-"""Exercise the complete sealed exchange suite in an isolated interpreter."""
+"""Pin the fixture writer to the DOS creator byte used by the sealed oversized ZIP."""
 import importlib
 import runpy
 import subprocess
@@ -13,9 +13,6 @@ def _run_contract():
     sys.path.insert(0, str(contract))
     generator = importlib.import_module("generate")
 
-    # The oversized manifest was sealed with a DOS ZIP creator byte. Python
-    # defaults to Unix on POSIX. Set only the generator's default, leaving
-    # explicit creator fields, the reader and every byte comparison intact.
     class FixtureInfo(zipfile.ZipInfo):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
