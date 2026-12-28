@@ -70,6 +70,7 @@ jobs:
             Copy-Item -LiteralPath "packaging/windows/$name" -Destination $root
           }
           Copy-Item -LiteralPath tests/fixtures/synthetic-exif.heic -Destination $root
+          Copy-Item -LiteralPath tests/fixtures/synthetic-matrix.heic -Destination $root
           Set-Location $root
           $manifest = Get-Content candidate.json -Raw | ConvertFrom-Json
           if ($manifest.file -notmatch '^sorta-\d+\.\d+\.\d+-setup\.exe$') { throw 'Unexpected filename' }

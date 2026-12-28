@@ -41,6 +41,19 @@ def inspect():
     im.thumbnail((48,48))
     assert max(im.size)<=48
  assert sha(f)==h
+ from sorta.exif import exiftool_binary
+ from sorta.portable_preview import render_preview
+ import io
+ assert Path(exiftool_binary()).samefile(root/'exiftool/exiftool.exe')
+ for name in ('synthetic-exif.heic','synthetic-matrix.heic'):
+    photo=input/name
+    before=sha(photo)
+    payload,width,height=render_preview(photo,'photo','balanced')
+    assert (width,height)==(360,640) and sha(photo)==before
+    with Image.open(io.BytesIO(payload)) as decoded:
+        assert decoded.getpixel((180,50))[0]>200
+        assert decoded.getpixel((180,590))[1]>200
+        assert not decoded.getexif()
  get=ctypes.windll.kernel32.GetModuleHandleW
  get.restype=ctypes.c_void_p
  for name in ('av.libs/avutil*.dll','heif-*.dll','libde265-*.dll'):

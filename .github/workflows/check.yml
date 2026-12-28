@@ -30,6 +30,23 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Provide the same ExifTool 13.59 files as the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'verified-tools.zip'
+          $url = 'https://github.com/shinKatana0/GeoStack/releases/download/v0.5.6/GeoStack-0.5.6-windows-x64.zip'
+          Invoke-WebRequest $url -OutFile $zip -TimeoutSec 300
+          if ((Get-Item $zip).Length -ne 113975535 -or (Get-FileHash $zip).Hash -ne 'd60721a19eb20c20d514042b7a984a8661103030c7fd9ec1c87f2e8fa2acf41e') {
+            throw 'Unexpected tool archive'
+          }
+          tar.exe -xf $zip -C $env:RUNNER_TEMP GeoStack/tools/ExifTool
+          if ($LASTEXITCODE) { throw 'ExifTool extraction failed' }
+          $dir = Join-Path $env:RUNNER_TEMP 'GeoStack/tools/ExifTool'
+          $version = & (Join-Path $dir 'ExifTool.exe') -ver
+          if ($LASTEXITCODE -or $version -ne '13.59') { throw 'ExifTool version mismatch' }
+          $dir | Add-Content $env:GITHUB_PATH
+
       # CPU profile + dev tooling (torch/onnxruntime/pytest are moved into extras,
       # see pyproject F55). A bare `uv sync` won't install them and would pull torch
       # past the pin index — so --extra cpu --extra dev are mandatory.
