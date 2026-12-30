@@ -89,6 +89,15 @@ def _last_batch_id(conn: sqlite3.Connection) -> int | None:
 
 
 def _run_undo(db_path: Path, cfg: Config, state: _UndoState, cache: PlanCache) -> None:
+    from ..recovery import writer
+    try:
+        with writer(db_path):
+            _owned_undo(db_path, cfg, state, cache)
+    except Exception as exc:
+        state.finish(str(exc), None)
+
+
+def _owned_undo(db_path: Path, cfg: Config, state: _UndoState, cache: PlanCache) -> None:
     """The body of the `POST /api/undo` background thread.
 
     Opens its own sqlite connection (a connection is not transferable between

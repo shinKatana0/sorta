@@ -847,6 +847,7 @@ def build_manifest(version: str, *, exiftool: bool, tool_version: str | None = N
         # a person guessing why HEIC has no dates.
         "exiftool": str(PAYLOAD_EXIFTOOL) if exiftool else None,
         "exiftool_version": tool_version,
+        "prefer_bundled_exiftool": exiftool,
         "tiers": tier_summary(),
         "payload_bytes": directory_size(payload),
     }

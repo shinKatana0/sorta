@@ -370,7 +370,9 @@ def watch_download(work: Callable[[], None], report: Callable[[int], None], *,
     # it. On a Windows VM on 2026-08-09 that showed `0 MB of 400 MB` for a whole download
     # that worked.
     floor = measured()
-    worker = threading.Thread(target=run, daemon=True)
+    from contextvars import copy_context
+    context = copy_context()
+    worker = threading.Thread(target=lambda: context.run(run), daemon=True)
     worker.start()
     while True:
         worker.join(tick)

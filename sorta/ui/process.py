@@ -1308,6 +1308,12 @@ def _memory_payload() -> dict:
             "needed_mb": health.needed_mb}
 
 
+def _observed_card() -> bool:
+    from ..doctor import job
+    status = job.snapshot()
+    return status["state"] == "done" and status["checks"].get("driver") == "available"
+
+
 def _env_payload() -> dict:
     """F64: the environment for the UI banner. `gpu_profile` — whether the GPU profile
     is installed (the nvidia-* packages exist only in the `gpu` extra; `find_spec`
@@ -1334,7 +1340,7 @@ def _env_payload() -> dict:
     parts = run_parts(states)
     return {
         "gpu_profile": importlib.util.find_spec("nvidia") is not None,
-        "gpu_present": _gpu_present(),
+        "gpu_present": _observed_card(),
         "tiers": _tiers_payload(states),
         "parts": _parts_payload(parts),
         "weights": _weights_payload(parts),
@@ -1451,6 +1457,7 @@ class _RunOptions:
     pets_verify: bool | None = None
     junk_rescue: bool | None = None
     landmarks_verify: bool | None = None
+    cpu_once: bool = False
 
 
 def _validate_process_payload(payload: object) -> tuple[str, _RunOptions] | None:
@@ -1476,7 +1483,7 @@ def _validate_process_payload(payload: object) -> tuple[str, _RunOptions] | None
     if not isinstance(source_dir, str) or not source_dir.strip():
         return None
     flags: dict[str, object] = {}
-    for key in ("deep", "geo_online", "faces", "events", "landmarks", "pets"):
+    for key in ("deep", "geo_online", "faces", "events", "landmarks", "pets", "cpu_once"):
         value = payload.get(key, False)
         if not isinstance(value, bool):
             return None
@@ -1553,6 +1560,24 @@ def _run_cfg(cfg: Config, source_dir: str | None, opts: _RunOptions) -> Config:
 
 
 def _run_pipeline(db_path: Path, cfg: Config, source_dir: str | None,
+                  state: _ProcessState, cache: PlanCache,
+                  options: _RunOptions | None = None, only_optional: bool = False) -> None:
+    from ..recovery import Busy, processing
+    try:
+        from ..doctor import job
+        with processing(db_path, state.cancel_requested) as worker:
+            if options and options.cpu_once:
+                worker.mode = "cpu"
+            with job.lock:
+                job.last.clear()
+            _run_owned(db_path, cfg, source_dir, state, cache, options, only_optional)
+    except Busy:
+        state.finish("E_BUSY", error_code="compute_busy")
+    except Exception as exc:
+        state.finish(str(exc))
+
+
+def _run_owned(db_path: Path, cfg: Config, source_dir: str | None,
                   state: _ProcessState, cache: PlanCache,
                   options: _RunOptions | None = None,
                   only_optional: bool = False) -> None:
@@ -1658,6 +1683,14 @@ def _run_pipeline(db_path: Path, cfg: Config, source_dir: str | None,
             if state.cancel_requested():
                 completed = False
                 break
+            from .. import accel
+            from ..doctor import job
+            from ..recovery import current
+            active = current.get()
+            if active is not None:
+                active.last = None
+            accel.reset_observation()
+            began = time.monotonic()
             state.set_stage(i, name)
             try:
                 # F69: the UI pipeline runs for hours in a background thread with
@@ -1665,12 +1698,30 @@ def _run_pipeline(db_path: Path, cfg: Config, source_dir: str | None,
                 # run log, or "which stage ate the time" stays a guess.
                 with stage_timer(name):
                     stats = fn(run_cfg, conn, _StageProgress(state))
+                owner = current.get()
+                if owner is not None:
+                    owner.check()
+                elapsed = time.monotonic() - began
+                device, reason = accel.observation()
+                if owner is not None and owner.last is not None:
+                    device, reason = owner.last
+                with job.lock:
+                    job.last[name] = dict(seconds=round(elapsed, 3), device=device, reason=reason, at=int(time.time()),
+                                          rate=round(stats["processed"] / elapsed, 2)
+                                          if stats and elapsed and "processed" in stats else None)
                 if stats is not None:
                     state.set_stage_stats(name, stats)
             except _PipelineCancelled:
                 completed = False  # mid-stage cancellation via the progress callback
                 break
             except Exception as exc:  # noqa: BLE001 — report via status, do not crash the thread
+                from ..recovery import Interrupted
+                if isinstance(exc, Interrupted):
+                    with job.lock:
+                        job.last[name] = dict(device="unknown", reason=str(exc), seconds=0)
+                    if state.cancel_requested():
+                        completed = False
+                        break
                 error = str(exc)
                 error_stage = name  # F191: named in the collapsed row, not behind a click
                 # F245: the code the page redraws this in its own language from.

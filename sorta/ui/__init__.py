@@ -656,6 +656,7 @@ from .common import (
     _validate_file_id_payload, _validate_file_ids_payload, errno, startup_state,
 )
 from .layout import (
+    _owned_sort,
     PlanCache, _IMAGING_SETTING_ENV, _ManualPlace, _ModePlan, _OVERRIDE_ACTIONS, _PLACE_ACTIONS,
     _PLACE_COUNTRY_LIMIT, _PLACE_KINDS, _PLACE_REGION_LIMIT, _PLACE_SEARCH_LIMIT,
     _PLACE_SEARCH_MIN_QUERY,
@@ -712,9 +713,11 @@ from .overview import (
     _overview_place,
 )
 from .moves import (
+    _owned_undo,
     _UndoState, _last_batch_id, _moves_payload, _run_undo, _target_rel,
 )
 from .process import (
+    _observed_card, _run_owned,
     _BROWSE_DIALOG_SCRIPT, _BROWSE_DIALOG_TIMEOUT_S, _BROWSE_NO_ANSWER_EXIT, _browse_text,
     BROWSE_CANCELLED, BROWSE_NO_ANSWER, BROWSE_UNAVAILABLE, CLASSIFY_PHASE_PETS_VLM, CLASSIFY_PHASE_RESCUE_VLM, RELOCATE_REFUSED, SOURCE_MISSING, _CACHE_TARGETS, _DEEP_TIER_SQL, _DEFAULT_RATES,
     _DownloadRefused,
@@ -801,11 +804,12 @@ _BUSY_GUARDED_ROUTES = frozenset({
 # The POST routes that stay live on purpose: cancelling is what a person reaches for
 # WHILE something runs, and the folder picker only reads.
 _BUSY_EXEMPT_ROUTES = frozenset({
+    "/api/doctor/cancel",
     "/api/exchange/cancel",
     "/api/process/cancel", "/api/sort/cancel", "/api/undo/cancel", "/api/browse",
 })
 # Every route that must answer 409 while busy, whichever half of the server refuses it.
-_BUSY_SELF_GUARDED_ROUTES = _BUSY_SELF_GUARDED_ROUTES | {"/api/exchange/export"}
+_BUSY_SELF_GUARDED_ROUTES = _BUSY_SELF_GUARDED_ROUTES | {"/api/exchange/export", "/api/doctor/start"}
 BUSY_REFUSED_ROUTES = _BUSY_SELF_GUARDED_ROUTES | _BUSY_GUARDED_ROUTES
 
 
@@ -890,6 +894,7 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
                   busy_lock: threading.Lock,
                   undo_state: _UndoState,
                   config_path: str | Path | None = None) -> type[BaseHTTPRequestHandler]:
+    from ..doctor import job
     default_lang = i18n.normalize_lang(cfg.raw.get("language"))
     _index_html_cache: dict[i18n.Lang, bytes] = {
         default_lang: _render_index_html(default_lang).encode("utf-8"),
@@ -960,7 +965,7 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             elif path == "/api/places/search":
                 self._serve_places_search(parse_qs(parts.query))
             elif path == "/api/process/status":
-                self._serve_process_status()
+                self._serve_process_status(parts.query == "execution=1")
             elif path == "/api/process/defaults":
                 self._send_json(_process_defaults_payload(cfg))
             elif path == "/api/process/estimate":
@@ -969,6 +974,8 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
                 self._send_json({"language": i18n.normalize_lang(cfg.raw.get("language"))})
             elif path == "/api/settings":
                 self._send_json(_settings_payload(cfg))
+            elif path == "/api/doctor":
+                self._send_json(job.snapshot())
             elif path == "/api/env":
                 self._send_json(_env_payload())
             elif path == "/api/startup":
@@ -1029,6 +1036,15 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
                                  "detail": _POST_REFUSAL_DETAIL[refusal]},
                                 status=HTTPStatus.FORBIDDEN)
                 return
+            from ..recovery import Busy, writer
+            if path in {"/api/process/reset", "/api/cache/clear"}:
+                try:
+                    with writer(db_path):
+                        self._dispatch_post(path)
+                except Busy:
+                    self._send_json({"error": "already running", "reason": "E_BUSY"},
+                                    status=HTTPStatus.CONFLICT)
+                return
             if path not in _BUSY_GUARDED_ROUTES:
                 self._dispatch_post(path)
                 return
@@ -1043,10 +1059,27 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
                     self._send_json({"error": "already running"},
                                     status=HTTPStatus.CONFLICT)
                     return
-                self._dispatch_post(path)
+                try:
+                    with writer(db_path):
+                        self._dispatch_post(path)
+                except Busy:
+                    self._send_json({"error": "E_BUSY"}, status=HTTPStatus.CONFLICT)
 
         def _dispatch_post(self, path: str) -> None:
-            if path == "/api/exchange/export":
+            if path == "/api/doctor/start":
+                with busy_lock:
+                    if self._anything_running():
+                        self._send_json(dict(job.snapshot(), state="busy"), status=HTTPStatus.CONFLICT)
+                        return
+                    job.start()
+                    self._send_json(job.snapshot())
+            elif path == "/api/doctor/cancel":
+                payload = self._read_json_body()
+                with job.lock:
+                    if isinstance(payload, dict) and payload.get("job", job.number) == job.number:
+                        job.stop.set()
+                self._send_json(job.snapshot())
+            elif path == "/api/exchange/export":
                 self._handle_exchange_export()
             elif path == "/api/exchange/cache/clear":
                 body = self._read_json_body()
@@ -1266,8 +1299,15 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
                                 status=HTTPStatus.BAD_REQUEST)
                 return
             text, offset, limit, words = parsed
-            self._send_json(_search_payload(cfg, db_path, text, offset, limit,
-                                            encoder=query_encoder, words=words))
+            from ..recovery import Busy, Interrupted, current
+            token = current.set(query_encoder._worker)
+            try:
+                self._send_json(_search_payload(cfg, db_path, text, offset, limit,
+                                                encoder=query_encoder, words=words))
+            except (Busy, Interrupted) as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.CONFLICT)
+            finally:
+                current.reset(token)
 
         def _serve_saved_slices(self, query: dict[str, list[str]]) -> None:
             # F151: read-only, and the slices come off the LIVE config for the reason
@@ -1564,8 +1604,11 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
                     return
             self._send_json({"ok": True, "job_id": job_id})
 
-        def _serve_process_status(self) -> None:
-            self._send_json(process_state.snapshot())
+        def _serve_process_status(self, execution: bool = False) -> None:
+            data = process_state.snapshot()
+            if execution:
+                data["execution"] = job.snapshot()["last"]
+            self._send_json(data)
 
         def _handle_process_start(self) -> None:
             parsed = _validate_process_payload(self._read_json_body())
@@ -1585,6 +1628,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # running" check + its own try_start an atomic critical section (otherwise
             # a TOCTOU between two parallel POSTs).
             with busy_lock:
+                if job.snapshot()["state"] == "running":
+                    self._send_json({"error": "Doctor is running"}, status=HTTPStatus.CONFLICT)
+                    return
                 if exchange_state.snapshot()["running"]:
                     self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
                     return
@@ -1625,6 +1671,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # half-built index or a reset mid-run, which the server does refuse.
             # "Pointless" is not the same answer as "dangerous".
             with busy_lock:
+                if job.snapshot()["state"] == "running":
+                    self._send_json({"error": "Doctor is running"}, status=HTTPStatus.CONFLICT)
+                    return
                 if exchange_state.snapshot()["running"]:
                     self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
                     return
@@ -1982,6 +2031,9 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             # F45: see the comment in _handle_process_start — the same shared
             # busy_lock, the same "other running -> own try_start" order.
             with busy_lock:
+                if job.snapshot()["state"] == "running":
+                    self._send_json({"error": "Doctor is running"}, status=HTTPStatus.CONFLICT)
+                    return
                 if exchange_state.snapshot()["running"]:
                     self._send_json({"error": "export is running", "reason": "E_BUSY"}, status=HTTPStatus.CONFLICT)
                     return
@@ -2183,6 +2235,7 @@ def _make_handler(db_path: Path, cache: PlanCache, cfg: Config,
             self.end_headers()
             self.wfile.write(body)
 
+    setattr(Handler, 'close_encoder', staticmethod(query_encoder._worker.close))
     return Handler
 
 
@@ -2205,7 +2258,12 @@ def build_server(cfg: Config, conn: sqlite3.Connection, *,
     handler_cls = _make_handler(Path(cfg.database).resolve(), cache, cfg,
                                 process_state, sort_state, busy_lock, undo_state,
                                 config_path=config_path)
-    return ThreadingHTTPServer(("127.0.0.1", port), handler_cls)
+    class LocalServer(ThreadingHTTPServer):
+        def server_close(self) -> None:
+            super().server_close()
+            getattr(handler_cls, "close_encoder")()
+
+    return LocalServer(("127.0.0.1", port), handler_cls)
 
 
 def serve(cfg: Config, conn: sqlite3.Connection, *,
@@ -2237,5 +2295,7 @@ def serve(cfg: Config, conn: sqlite3.Connection, *,
     except KeyboardInterrupt:
         pass
     finally:
+        from ..doctor import job
+        job.close()
         httpd.server_close()
         conn.close()

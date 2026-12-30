@@ -496,15 +496,17 @@ def _insightface_infer(s: FacesSettings) -> Infer:  # pragma: no cover — ML, s
     """
     from insightface.app import FaceAnalysis
 
-    _enable_cuda_dll_dirs()
+    if accel.intent() != "cpu":
+        _enable_cuda_dll_dirs()
 
     app = FaceAnalysis(
         name="buffalo_l",
         allowed_modules=_ALLOWED_MODULES,
         providers=accel.onnx_providers(),  # F214: CUDA -> CoreML -> CPU, in one place
     )
-    app.prepare(ctx_id=0, det_thresh=float(s.det_threshold),
+    app.prepare(ctx_id=-1 if accel.intent() == "cpu" else 0, det_thresh=float(s.det_threshold),
                 det_size=(int(s.det_size), int(s.det_size)))
+    accel.validate_faces(app)
 
     def infer(img: np.ndarray) -> list[FaceHit]:
         return [
@@ -661,7 +663,10 @@ def detect_faces(
                 progress(i, len(rows))
         return stats
 
-    factory: InferFactory = infer_factory or (lambda: _insightface_infer(s))
+    from .recovery import current
+    worker = current.get()
+    factory: InferFactory = infer_factory or (lambda: _insightface_infer(s) if worker is None
+                                             else worker.build(_insightface_infer, s))
     done = 0
 
     def on_result(r: sqlite3.Row, hits: list[FaceHit] | None) -> None:
@@ -675,7 +680,7 @@ def detect_faces(
         if progress:
             progress(done, len(rows))
 
-    run = _pipeline(factory, _infer_workers(cfg), _decode_workers(cfg))
+    run = _pipeline(factory, 1 if worker else _infer_workers(cfg), _decode_workers(cfg))
     gated, direct = _split_for_gate(rows)
 
     if gated:
@@ -1262,7 +1267,8 @@ def compare_allowed_modules_embeddings(paths: list[str]) -> SmokeReport:  # prag
 
     def run(allowed_modules: list[str] | None) -> tuple[list[list[np.ndarray]], float]:
         app = FaceAnalysis(name="buffalo_l", allowed_modules=allowed_modules, providers=providers)
-        app.prepare(ctx_id=0, det_thresh=s.det_threshold, det_size=(s.det_size, s.det_size))
+        app.prepare(ctx_id=-1 if accel.intent() == "cpu" else 0, det_thresh=s.det_threshold, det_size=(s.det_size, s.det_size))
+        accel.validate_faces(app)
         t0 = time.perf_counter()
         per_image = [
             [np.asarray(f.embedding, dtype=np.float64) for f in app.get(_decode_for_faces(p, None))]

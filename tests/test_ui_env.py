@@ -25,12 +25,12 @@ def _no_card():
     that cares about it clears the cache first.
     """
     ui.process._gpu_present_cache_clear()
-    return mock.patch.object(ui.process, "nvidia_gpu_present", return_value=False)
+    return mock.patch.object(ui.process, "_observed_card", return_value=False)
 
 
 def _with_card():
     ui.process._gpu_present_cache_clear()
-    return mock.patch.object(ui.process, "nvidia_gpu_present", return_value=True)
+    return mock.patch.object(ui.process, "_observed_card", return_value=True)
 
 
 class TestTheCardIsAskedAboutOnce(unittest.TestCase):

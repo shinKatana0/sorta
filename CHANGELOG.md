@@ -6,7 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.7.0] - Unreleased
+## [0.7.1] - Unreleased
+
+- Check CPU and GPU operation with Doctor, cancel a check and review the local JSON report before sharing.
+- Select an inference device and retry after a worker failure. GPU-only runs stop on failure.
+- Check files during transfers and undo. Review any conflicts in the move journal before retrying.
+- Prefer the bundled ExifTool in Windows installations that include it.
+
+## [0.7.0]
 
 - Fix missing filmstrip frames in short MTS and M2TS clips with a nonzero start time.
 - Read HEIC and HEIF photos without requiring a HEVC encoder in the Windows package.

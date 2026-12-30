@@ -307,8 +307,9 @@ class TestTheCommandLine(unittest.TestCase):
 
         with patch.object(cli, "classify_junk", fake_classify), \
                 patch.object(cli, "load_config", lambda _path: _config_for_cli()), \
-                patch.object(cli, "connect", lambda _db: None):
+                patch.object(cli, "connect") as open_index:
             cli._cmd_classify("config.yaml")
+        open_index.return_value.close.assert_called_once_with()
         self.assertIs(captured["verdicts_only"], True)
 
     def test_the_argparse_fallback_offers_it_too(self):

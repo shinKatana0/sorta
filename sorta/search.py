@@ -106,12 +106,15 @@ def text_encoder(s: NamingSettings) -> TextEncoder:  # pragma: no cover — ML, 
     handed `naming_settings` unchanged this builds the classification tower instead, which
     the width check in `_rank` turns into nothing to rank rather than a quiet answer.
     """
+    from .recovery import current
+    if (worker := current.get()) is not None:
+        return worker.build(text_encoder, s)
     import open_clip
     import torch
 
     device = accel.torch_device(torch)  # F220: CUDA -> MPS -> CPU, chosen in one place
-    model, _, _ = open_clip.create_model_and_transforms(
-        s.clip_model, pretrained=s.clip_pretrained, device=device)
+    model, _, _ = accel.clip_bundle(
+        open_clip, s.clip_model, s.clip_pretrained, device)
     tokenizer = open_clip.get_tokenizer(s.clip_model)
     model.eval()
 
@@ -141,6 +144,9 @@ _class_encoders: dict[str, TextEncoder] = {}
 
 def _classification_encoder(s: NamingSettings) -> TextEncoder:  # pragma: no cover — ML
     """The text tower of the classification model, from the cache above."""
+    from .recovery import current
+    if current.get() is not None:
+        return text_encoder(s)
     key = embedding_model(s)
     if key not in _class_encoders:
         _class_encoders[key] = text_encoder(s)

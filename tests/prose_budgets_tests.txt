@@ -67,7 +67,7 @@ tests/test_exchange_contract.py                     1
 tests/test_exif_flags.py                             26
 tests/test_exif_parallel.py                          68
 tests/test_face_sharpness.py                         95
-tests/test_faces.py                                  47
+tests/test_faces.py                                  46
 tests/test_faces_cluster_progress.py                 33
 tests/test_faces_decouple.py                         41
 tests/test_faces_det_size.py                         25
@@ -78,6 +78,7 @@ tests/test_faces_skip_reclustering.py                71
 tests/test_first_run_wizard.py                       74
 tests/test_frame_quality.py                          188
 tests/test_frontend_comments_english.py              91
+tests/test_full_doctor.py                                        0
 tests/test_gate_parallel.py                          79   # F251 +3: why the plan is
                             # pinned in the tests that call main() — measured live, it
                             # would be read while the gate's own workers hold the memory
@@ -162,6 +163,7 @@ tests/test_pin_a_query.py                            110
 tests/test_probe_accelerator.py                      17
 tests/test_product_question_includes_a_hand.py       41
 tests/test_products_own_line.py                      91
+tests/test_profile_transaction.py                                1
 tests/test_progress.py                               14
 tests/test_prose_budget.py                           32
 tests/test_quit_from_the_interface.py                100
@@ -197,7 +199,7 @@ tests/test_sorter_undated.py                         26
 tests/test_the_bin_can_refuse.py                      14
 tests/test_the_collection_can_move.py                25
 tests/test_the_cpu_tier_gets_a_number.py             59
-tests/test_the_diagnostics_do_not_starve_the_server.py  104
+tests/test_the_diagnostics_do_not_starve_the_server.py  103
 tests/test_the_first_launch_says_it_is_starting.py   166   # F246 +6: the assertion about
 tests/test_the_gate_sizes_itself_to_the_machine.py    79   # F251: new file, +6 for why
                             # a print that is not flushed is a print nobody reads
@@ -283,3 +285,5 @@ tests/test_worker_ceilings.py                        42
 tests/waiting.py                                     48
 tests/test_exchange.py  1
 tests/test_ui_exchange.py  1
+tests/test_recovery.py  0
+tests/test_stable_order.py                           1

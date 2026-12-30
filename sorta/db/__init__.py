@@ -130,15 +130,19 @@ def _migrate(conn: sqlite3.Connection) -> None:
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
-    previous = conn.execute("PRAGMA user_version").fetchone()[0]
-    _migrate(conn)
-    conn.executescript(SCHEMA)
-    if previous < 30:
-        identity = "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(6))))"
-        conn.execute("INSERT OR IGNORE INTO exchange_row_tokens SELECT id," + identity + ",1 FROM files")
-        conn.commit()
-    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        conn.row_factory = sqlite3.Row
+        previous = conn.execute("PRAGMA user_version").fetchone()[0]
+        _migrate(conn)
+        conn.executescript(SCHEMA)
+        if previous < 30:
+            identity = "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(2))) || '-' || lower(hex(randomblob(6))))"
+            conn.execute("INSERT OR IGNORE INTO exchange_row_tokens SELECT id," + identity + ",1 FROM files")
+            conn.commit()
+        conn.execute("PRAGMA foreign_keys = ON")
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 

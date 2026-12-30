@@ -134,7 +134,7 @@ stage computes stays in the local index, and the stage runs only when asked for.
 
 Windows multimedia components
 -----------------------------
-The Windows 0.7.0 distribution uses PyAV 18.0.0 with a shared FFmpeg 8.1.4
+The Windows 0.7.0 and 0.7.1 distributions use PyAV 18.0.0 with a shared FFmpeg 8.1.4
 build for video previews, and pillow-heif 1.9.0 with libheif 1.23.7 and
 libde265 1.1.3 for HEIC decoding. Neither stack uses external x264 or x265
 encoders. The FFmpeg and HEIC license folders in the distribution contain

@@ -592,6 +592,9 @@ def shared_vlm(model_name: str,
     copy of the weights. A build failure is NOT cached — it propagates to the caller,
     which decides how to degrade.
     """
+    from .recovery import current
+    if loader is None and (worker := current.get()) is not None:
+        return worker.build(qwen_vlm, model_name)
     runtime = _VLM_RUNTIMES.get(model_name)
     if runtime is None:
         runtime = (loader or qwen_vlm)(model_name)

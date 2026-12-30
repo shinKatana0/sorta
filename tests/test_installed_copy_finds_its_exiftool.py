@@ -215,12 +215,22 @@ class TestTheOrderTheBinaryIsResolvedIn(TheInstalledCopy):
             self.assertNotIn("exiftool_path", line)
             self.assertNotIn("exiftool:", line)
 
+    def test_new_installs_pin_the_manifest_tool(self):
+        manifest = self.manifest
+        self.assertIs(manifest["prefer_bundled_exiftool"], True)
+        for works in (True, False):
+            found = exif.resolve_exiftool(which=lambda _: self.fail("unexpected PATH lookup"),
+                                          runs=lambda _: works, manifest=manifest)
+            self.assertEqual(found, self.bundled() if works else None)
+
     def test_a_machine_with_exiftool_on_path_keeps_using_that_one(self):
         """The developer's machine and the runner, i.e. the no-regression case: a copy
         somebody installed on purpose is also the copy they can update."""
+        self.manifest.pop("prefer_bundled_exiftool")
         self.assertEqual(self.resolve(on_path="/usr/bin/exiftool"), "/usr/bin/exiftool")
 
-    def test_path_wins_over_the_bundled_one_without_even_probing_it(self):
+    def test_legacy_path_wins_over_the_bundled_one_without_even_probing_it(self):
+        self.manifest.pop("prefer_bundled_exiftool")
         probed: list[str] = []
         found = exif.resolve_exiftool(which=lambda _n: "/usr/bin/exiftool",
                                       runs=lambda binary: probed.append(binary) or True,
@@ -354,7 +364,14 @@ class TestDoctorNamesTheExiftoolItWillActuallyUse(TheInstalledCopy):
         self.assertIn("ships with the program", line)
         self.assertIn("exiftool", line)
 
-    def test_a_copy_on_path_is_still_reported_as_the_plain_one(self):
+    def test_doctor_and_reader_prefer_the_same_installed_tool(self):
+        line = self._lines(on_path="/usr/bin/exiftool")[-1]
+        self.assertIn(self.bundled(), line)
+        self.assertIn("ships with the program", line)
+        self.assertNotIn("/usr/bin/exiftool", line)
+
+    def test_a_copy_on_path_is_still_reported_as_the_plain_one_for_legacy_installs(self):
+        self.manifest.pop("prefer_bundled_exiftool")
         line = self._lines(on_path="/usr/bin/exiftool")[-1]
         self.assertIn("/usr/bin/exiftool", line)
         self.assertNotIn("ships with the program", line)

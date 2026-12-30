@@ -1405,6 +1405,16 @@ def _summary_dest(cfg: Config, dest: str | None) -> Path | None:
 
 
 def _run_sort(db_path: Path, cfg: Config, dest: str | None, mode: str,
+              state: _SortState, cache: PlanCache, by: str = "city") -> None:
+    from ..recovery import writer
+    try:
+        with writer(db_path):
+            _owned_sort(db_path, cfg, dest, mode, state, cache, by)
+    except Exception as exc:
+        state.finish(str(exc), None)
+
+
+def _owned_sort(db_path: Path, cfg: Config, dest: str | None, mode: str,
              state: _SortState, cache: PlanCache, by: str = "city") -> None:
     """The body of the `POST /api/sort` background thread: its own sqlite connection
     (not transferable between threads, like `_run_pipeline`). Calls the ready

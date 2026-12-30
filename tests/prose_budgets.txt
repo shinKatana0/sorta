@@ -5,8 +5,8 @@
 # Lowering a number needs nothing but the shrunken file. RAISING one is the point of the
 # file: prose that grows has to be argued for in the diff that grows it.
 sorta/__init__.py     1
-sorta/accel.py        102
-sorta/cli.py          403
+sorta/accel.py        101
+sorta/cli.py          391
 sorta/config.py       774
 sorta/dates.py        17
 sorta/db/__init__.py  97
@@ -18,34 +18,36 @@ sorta/diagnostics.py  243   # F246 +64: the GPU probe moved into a child process
                             # F250 +17: the branch that skips the probe with no card is a
                             # product decision plus a trap (nvidia-smi off PATH reads as
                             # "no card"), and neither survives being left unwritten
+sorta/doctor.py            2
 sorta/events.py       100
-sorta/exif.py         92
+sorta/exif.py         88
 sorta/faces.py        412
 sorta/faults.py       26
 sorta/geo.py          342
 sorta/geodata.py      224
 sorta/hashing.py      12
 sorta/i18n.py         315
-sorta/imaging.py      214
+sorta/imaging.py      211
 sorta/indexer.py      171
 sorta/install.py      91
-sorta/junk.py         1660
-sorta/landmarks.py    355
+sorta/junk.py         1658
+sorta/landmarks.py    354
 sorta/launch.py       86
 sorta/launcher.py     7
 sorta/naming.py       342
 sorta/offline.py      59
+sorta/profiles.py          2
 sorta/progress.py     34
 sorta/relocate.py     68
 sorta/restore.py      248
 sorta/runlog.py       272
 sorta/search.py       225
-sorta/sorter.py       830   # F249 +22: the destination preflight — why the probe is a
+sorta/sorter.py       826   # F249 +22: the destination preflight — why the probe is a
                             # real mkdir and not a permission check, what it says nothing
                             # about (free space), and why it takes its levels back
 sorta/splash.py       39
 sorta/tiers.py        137
-sorta/tray.py         228   # F246 +9: why a step writes a line when it BEGINS, and why
+sorta/tray.py         226   # F246 +9: why a step writes a line when it BEGINS, and why
                             # nothing behind "ready" may import torch either
 sorta/ui/__init__.py  896   # F248 +8: the route docstring names both refusals a start
                             # can answer with, and which of them carries the offer
@@ -85,3 +87,4 @@ sorta/large_collection.py  1
 sorta/portable_cache.py  1
 sorta/portable_preview.py  3
 sorta/ui/exchange.py  1
+sorta/recovery.py  3

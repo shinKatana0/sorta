@@ -718,6 +718,10 @@ def _resolve_detector_factory(
         return lambda: text_detector
     downscale_px = int(
         getattr(cfg.naming, "text_frac_downscale_px", _DEFAULT_TEXT_FRAC_DOWNSCALE_PX))
+    from .recovery import current
+    worker = current.get()
+    if worker:
+        return lambda: worker.build(easyocr_text_frac_detector, downscale_px)
     return lambda: easyocr_text_frac_detector(downscale_px)  # pragma: no cover — ML
 
 
@@ -756,14 +760,11 @@ def easyocr_text_frac_detector(
     """
     import easyocr
 
-    from .diagnostics import warn_if_gpu_mismatch
-
-    # F63: easyocr(gpu=True) falls back to the CPU on a CPU-only torch build, and
-    # verbose=False below hides easyocr's own notice about it — so it is surfaced here.
-    warn_if_gpu_mismatch()
     # verbose=False: the model-download progress bar draws a █, which the Windows cp1251
     # console cannot encode (UnicodeEncodeError). The download itself is unaffected.
-    reader = easyocr.Reader(["en"], gpu=True, verbose=False)
+    reader = easyocr.Reader(["en"], gpu=accel.intent() != "cpu", verbose=False)
+    if accel.intent() == "gpu" and not str(reader.device).startswith("cuda"):
+        raise RuntimeError("OCR: CUDA unavailable. Retry with SORTA_DEVICE=cpu.")
 
     def text_frac(path: str, width: int | None, height: int | None) -> float | None:
         # F67: the frame comes from the shared preview cache, which is why the F48
@@ -782,7 +783,11 @@ def easyocr_text_frac_detector(
         # crops (cv2.resize !ssize.empty).
         try:
             horizontal, free = reader.detect(np.asarray(img))
+            accel.record(str(getattr(reader, "device", "unknown")).split(":")[0])
         except Exception as exc:  # noqa: BLE001 — one bad frame must not break the stage
+            from .recovery import failure
+            if failure(exc) in ("oom", "cuda"):
+                raise
             _log.warning("junk: text detection failed for %s: %s", path, exc)
             return None
         area = 0.0
@@ -1509,7 +1514,8 @@ def insightface_eye_landmarks() -> EyeLandmarkFn:  # pragma: no cover — ML
                        allowed_modules=["detection", "landmark_2d_106"],
                        providers=accel.onnx_providers())  # F214: CUDA -> CoreML -> CPU
     edge = faces_mod.DET_SIZE_DEFAULT   # F88's pinned shape; nothing here detects anything
-    app.prepare(ctx_id=0, det_size=(edge, edge))
+    app.prepare(ctx_id=-1 if accel.intent() == "cpu" else 0, det_size=(edge, edge))
+    accel.validate_faces(app)
     model = app.models["landmark_2d_106"]
 
     def landmark(img: Image.Image,

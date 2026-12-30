@@ -52,14 +52,21 @@ import logging
 import os
 import re
 import shutil
+import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
+from os import link as _publish_link
+from os import rename as _publish_rename
 import sqlite3
+import stat
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Iterator, Sequence
 from urllib.parse import quote
 
 from . import i18n, imaging
@@ -621,27 +628,207 @@ class TransferError(Fault, RuntimeError):
              "sorter_check_failed")
 
 
-def _copy_and_verify(src: Path, dst: Path, expected_hash: str) -> None:
-    """copy2 src -> dst, blake3 verify; on failure dst is deleted, TransferError."""
+_pending: ContextVar[tuple[sqlite3.Connection, int] | None] = ContextVar("transfer", default=None)
+
+
+@contextmanager
+def _journal_copy(conn: sqlite3.Connection, move_id: int | None) -> Iterator[None]:
+    assert move_id is not None
+    token = _pending.set((conn, move_id))
     try:
-        shutil.copy2(_fs(src), _fs(dst))
+        yield
+    finally:
+        _pending.reset(token)
+
+
+def _identity(path: Path) -> str:
+    info = path.lstat()
+    return f"{info.st_dev}:{info.st_ino}" if info.st_ino else ""
+
+
+def _reserve_copy(conn: sqlite3.Connection, key: int | None, name: str = "", identity: str = "") -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS transfer_stage "
+                 "(id INTEGER PRIMARY KEY, name TEXT, identity TEXT)")
+    conn.execute("INSERT OR REPLACE INTO transfer_stage VALUES(?,?,?)", (key, name, identity))
+
+
+def _reserve_transfer(conn: sqlite3.Connection, key: int | None, src: Path, copy: bool) -> None:
+    origin = _identity(_fs(src))
+    conn.execute("CREATE TABLE IF NOT EXISTS transfer_restore "
+                 "(id INTEGER PRIMARY KEY, path TEXT NOT NULL)")
+    conn.execute("DELETE FROM transfer_restore WHERE id=?", (key,))
+    _reserve_copy(conn, key, identity="" if copy else origin)
+    conn.execute("CREATE TABLE IF NOT EXISTS transfer_origin "
+                 "(id INTEGER PRIMARY KEY, identity TEXT)")
+    conn.execute("INSERT OR REPLACE INTO transfer_origin VALUES(?,?)", (key, origin))
+
+
+def _ownership(conn: sqlite3.Connection, key: int) -> tuple[str, str, str] | None:
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='transfer_stage'").fetchone():
+        return None
+    row = conn.execute("SELECT name, identity FROM transfer_stage WHERE id=?", (key,)).fetchone()
+    if not row:
+        return None
+    origin = None
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='transfer_origin'").fetchone():
+        origin = conn.execute("SELECT identity FROM transfer_origin WHERE id=?", (key,)).fetchone()
+    return row[0], row[1], origin[0] if origin else ""
+
+
+def _failed_transfer(conn: sqlite3.Connection, key: int | None, dst: Path) -> None:
+    assert key is not None
+    owner = _ownership(conn, key)
+    if owner and owner[0] and os.path.lexists(_fs(dst)):
+        # Publication may have succeeded. Leave the journal available for undo.
+        return
+    conn.execute("UPDATE moves SET status = 'failed' WHERE id = ?", (key,))
+
+
+def _open_guard(path: Path, remove: bool) -> int:
+    if sys.platform != "win32":
+        return os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    import ctypes as c
+    import msvcrt
+    from ctypes import wintypes as w
+
+    k = c.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
+    k.CreateFileW.restype = w.HANDLE
+    k.CloseHandle.argtypes = [w.HANDLE]
+    # Share only reads. Exclude writers, renames and deletion through verification
+    # and disposition; open the reparse point itself instead of following it.
+    handle = k.CreateFileW(str(path), 0x80000000 | (0x10000 if remove else 0),
+                           1, None, 3, 0x00200000, None)
+    if handle == c.c_void_p(-1).value:
+        raise c.WinError(c.get_last_error())
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        k.CloseHandle(handle)
+        raise
+
+
+def _restore_windows(fd: int, dst: Path) -> None:
+    if sys.platform != "win32":
+        raise OSError("Windows only")
+    import ctypes as c
+    import msvcrt
+    from ctypes import wintypes as w
+
+    encoded = str(dst).encode("utf-16-le")
+
+    class Rename(c.Structure):
+        _fields_ = [("replace", w.BOOL), ("root", w.HANDLE), ("length", w.DWORD),
+                    ("name", c.c_ubyte * (len(encoded) + 2))]
+
+    info = Rename()
+    info.length = len(encoded)
+    c.memmove(c.addressof(info) + Rename.name.offset, encoded, len(encoded))
+    k = c.WinDLL("kernel32", use_last_error=True)
+    k.SetFileInformationByHandle.argtypes = [w.HANDLE, c.c_int, c.c_void_p, w.DWORD]
+    if not k.SetFileInformationByHandle(msvcrt.get_osfhandle(fd), 3, c.byref(info), c.sizeof(info)):
+        raise c.WinError(c.get_last_error())
+
+
+def _dispose(fd: int, path: Path) -> None:
+    if sys.platform != "win32":
+        if not os.path.samestat(os.fstat(fd), path.lstat()):
+            raise OSError("File was replaced")
+        path.unlink()
+        return
+    import ctypes as c
+    import msvcrt
+    from ctypes import wintypes as w
+
+    k = c.WinDLL("kernel32", use_last_error=True)
+    k.SetFileInformationByHandle.argtypes = [w.HANDLE, c.c_int, c.c_void_p, w.DWORD]
+    flag = w.BOOL(1)
+    if not k.SetFileInformationByHandle(msvcrt.get_osfhandle(fd), 4, c.byref(flag), c.sizeof(flag)):
+        raise c.WinError(c.get_last_error())
+
+
+@contextmanager
+def _guard(path: Path, identity: str, expected: str | None, remove: bool) -> Iterator[int]:
+    fd = _open_guard(path, remove)
+    try:
+        info = os.fstat(fd)
+        if (not identity or not stat.S_ISREG(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & 1024
+                or f"{info.st_dev}:{info.st_ino}" != identity or _identity(path) != identity):
+            raise OSError("Unverified file identity")
+        if expected is not None:
+            from .hashing import _new
+            digest = _new()
+            while chunk := os.read(fd, 1 << 20):
+                digest.update(chunk)
+            if digest.hexdigest() != expected:
+                raise OSError("File contents changed")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _remove_verified(remove: Path, keep: Path, remove_id: str, keep_id: str, expected: str) -> None:
+    with _guard(remove, remove_id, expected, True) as fd:
+        if keep_id == remove_id:
+            if keep == remove or _identity(keep) != keep_id:
+                raise OSError("Missing original link")
+            _dispose(fd, remove)
+        else:
+            with _guard(keep, keep_id, expected, False):
+                _dispose(fd, remove)
+
+
+def _discard_stage(dst: Path, name: str, identity: str) -> bool:
+    if name and identity and re.fullmatch(r"[.]sorta-[a-z0-9_]+[.]part", name):
+        path = _fs(dst.parent / name)
+        if os.path.lexists(path):
+            with _guard(path, identity, None, True) as fd:
+                _dispose(fd, path)
+    return not os.path.lexists(_fs(dst)) or bool(identity and _identity(_fs(dst)) == identity)
+
+
+def _copy_and_verify(src: Path, dst: Path, expected_hash: str) -> str:
+    stage = None
+    identity = ""
+    pending = _pending.get()
+    try:
+        fd, name = tempfile.mkstemp(dir=_fs(dst.parent), prefix=".sorta-", suffix=".part")
+        stage = Path(name)
+        with os.fdopen(fd, "wb") as target:
+            identity = _identity(stage)
+            if pending:
+                conn, key = pending
+                _reserve_copy(conn, key, stage.name, identity)
+                conn.commit()
+            with _fs(src).open("rb") as source:
+                shutil.copyfileobj(source, target)
+            target.flush()
+            os.fsync(target.fileno())
+        if file_hash(stage)[0] != expected_hash:
+            raise TransferError(f"the hash of the copy did not match: {src} -> {dst}",
+                                "sorter_hash_mismatch", src=str(src), dst=str(dst))
+        shutil.copystat(_fs(src), stage)
+        if os.name == "nt":
+            _publish_rename(stage, _fs(dst))
+        else:
+            _publish_link(stage, _fs(dst))
+        return identity
     except OSError as exc:
-        _fs(dst).unlink(missing_ok=True)
         raise TransferError(f"copy failed: {src} -> {dst}: {exc}", "sorter_copy_failed",
                             src=str(src), dst=str(dst), error=str(exc)) from None
-    if file_hash(_fs(dst))[0] != expected_hash:
-        _fs(dst).unlink(missing_ok=True)
-        raise TransferError(f"the hash of the copy did not match, copy deleted: "
-                            f"{src} -> {dst}",
-                            "sorter_hash_mismatch", src=str(src), dst=str(dst))
+    finally:
+        if stage is not None and stage.exists() and identity and _identity(stage) == identity:
+            with _guard(stage, identity, None, True) as fd:
+                _dispose(fd, stage)
 
 
 def _transfer(src: Path, dst: Path, src_hash: str | None = None,
-             copy: bool = False, link: bool = False) -> None:
+             copy: bool = False, link: bool = False, *, restore_id: str | None = None) -> None:
     """Move (copy=False), copy (copy=True) or link (link=True) src -> dst.
 
-    dst is not overwritten. move: os.rename, and on OSError (another device) copy ->
-    blake3 verify -> delete src. copy (C16): copy2 -> blake3 verify, src untouched
+    Publish exclusively. On another device copy ->
+    blake3 verify -> delete src. copy (C16): stage -> blake3 verify, src untouched
     either way. link (F34): os.link, falling back to the copy path on OSError (different
     volumes, FAT/exFAT) so the album is materialized anyway. Every path ends with the
     same check: dst exists and the size matches.
@@ -664,13 +851,36 @@ def _transfer(src: Path, dst: Path, src_hash: str | None = None,
     elif copy:
         _copy_and_verify(src, dst, src_hash or file_hash(_fs(src))[0])
     else:
+        pending = _pending.get()
+        owner = _ownership(*pending) if pending else None
+        guarded_id = restore_id if restore_id is not None else (owner[2] if owner else None)
         try:
-            os.rename(_fs(src), _fs(dst))
-        except OSError:
-            _copy_and_verify(src, dst, src_hash or file_hash(_fs(src))[0])
-            os.remove(_fs(src))
+            if guarded_id is not None and os.name == "nt":
+                with _guard(_fs(src), guarded_id, src_hash, True) as fd:
+                    _restore_windows(fd, _fs(dst))
+            elif os.name == "nt":
+                os.rename(_fs(src), _fs(dst))
+            else:
+                if restore_id and (_identity(_fs(src)) != restore_id or file_hash(_fs(src))[0] != src_hash):
+                    raise TransferError(f"cannot safely restore {src}",
+                                        "sorter_check_failed", dst=str(src))
+                os.link(_fs(src), _fs(dst))
+                os.remove(_fs(src))
+        except OSError as exc:
+            if guarded_id is not None and os.name == "nt" and getattr(exc, "winerror", None) != 17:
+                raise TransferError(f"cannot safely transfer {src}: {exc}",
+                                    "sorter_check_failed", dst=str(src)) from None
+            expected = src_hash or file_hash(_fs(src))[0]
+            try:
+                original = guarded_id if guarded_id is not None else _identity(_fs(src))
+                published = _copy_and_verify(src, dst, expected)
+                _remove_verified(_fs(src), _fs(dst), original, published, expected)
+            except OSError as exc:
+                raise TransferError(f"cannot safely remove {src}; check both files and retry "
+                                    f"undo: {dst} ({exc})", "sorter_check_failed", dst=str(dst)) from None
     if not _fs(dst).exists() or _fs(dst).stat().st_size != size:
-        raise TransferError(f"the check after the transfer did not pass: {dst}",
+        raise TransferError("transfer could not be verified. Keep both versions and "
+                            f"compare the files before retrying: {dst}",
                             "sorter_check_failed", dst=str(dst))
 
 
@@ -1685,6 +1895,7 @@ def plan_and_sort(cfg: Config, conn: sqlite3.Connection, mode: str,
             "VALUES (?, ?, ?, ?, ?, 'planned')",
             (batch_id, item.file_id, str(item.src), str(item.dst), src_hash))
         move_id = cur.lastrowid
+        _reserve_transfer(conn, move_id, item.src, copy)
         conn.commit()  # invariant: the journal is committed BEFORE the FS operation
         if item.near_dup_role == "deleted":
             try:
@@ -1701,10 +1912,11 @@ def plan_and_sort(cfg: Config, conn: sqlite3.Connection, mode: str,
             continue
         _record_created_dirs(dirs_journal, batch_id, _levels_to_create(item.dst.parent))
         try:
-            _transfer(item.src, item.dst, src_hash, copy=copy)
+            with _journal_copy(conn, move_id):
+                _transfer(item.src, item.dst, src_hash, copy=copy)
         except TransferError as exc:
             _log.warning("sort: %s", exc)
-            conn.execute("UPDATE moves SET status = 'failed' WHERE id = ?", (move_id,))
+            _failed_transfer(conn, move_id, item.dst)
             conn.commit()
             report.failed += 1
             continue
@@ -1723,12 +1935,50 @@ def plan_and_sort(cfg: Config, conn: sqlite3.Connection, mode: str,
     return report
 
 
+def _finish_restore(conn: sqlite3.Connection, row: sqlite3.Row, restore: Path) -> None:
+    conn.execute("UPDATE moves SET status = 'undone' WHERE id = ?", (row["id"],))
+    conn.execute("UPDATE files SET path = ? WHERE id = ?", (str(restore), row["file_id"]))
+    conn.execute("DELETE FROM transfer_restore WHERE id=?", (row["id"],))
+    conn.execute("DELETE FROM transfer_stage WHERE id=?", (-row["id"],))
+    conn.commit()
+
+
+def _resume_restore(conn: sqlite3.Connection, row: sqlite3.Row, dst: Path,
+                    identity: str, stats: UndoStats) -> bool:
+    """Finish only a published, verified reverse move on an explicit undo request."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='transfer_restore'").fetchone():
+        return False
+    saved = conn.execute("SELECT path FROM transfer_restore WHERE id=?", (row["id"],)).fetchone()
+    if not saved:
+        return False
+    restore = Path(saved[0])
+    try:
+        stage = _ownership(conn, -row["id"])
+        if not stage or not _discard_stage(restore, stage[0], stage[1]):
+            raise OSError("Unverified restore target")
+        if not os.path.lexists(_fs(restore)):
+            if os.path.lexists(_fs(dst)):
+                return False
+            raise OSError("Both paths missing")
+        if os.path.lexists(_fs(dst)):
+            if not stage[0] or identity == stage[1]:
+                raise OSError("Ambiguous restore target")
+            _remove_verified(_fs(dst), _fs(restore), identity, stage[1], row["hash"])
+        with _guard(_fs(restore), stage[1], row["hash"], False):
+            _finish_restore(conn, row, restore)
+        stats.undone += 1
+    except OSError:
+        stats.failed += 1
+        stats.stray.append(str(restore))
+    return True
+
+
 def undo(conn: sqlite3.Connection, batch_id: int | None = None,
          progress: Callable[[int, int], None] | None = None,
          should_cancel: Callable[[], bool] | None = None) -> UndoStats:
     """Undo a batch by the journal in reverse order.
 
-    batch_id=None — the last batch that still has moves with status='done', so repeated
+    batch_id=None — the last batch with completed or pending transfers, so repeated
     calls pop batches like a stack. A missing dst is logged, keeps its 'done' status and
     does not stop the rollback; an occupied src is restored as _1, _2, ...
 
@@ -1742,12 +1992,8 @@ def undo(conn: sqlite3.Connection, batch_id: int | None = None,
     (blake3 over 220 GB is minutes to tens of minutes). Processed rows keep their new
     status, the rest keep the old one, and a repeated undo finishes the job.
 
-    F97 (the tail of an interrupted copy): rows still 'planned' whose dst exists. The
-    journal is committed BEFORE the FS operation, so a run killed between the two leaves a
-    written file undo used to walk past — an orphan that looks like an ordinary photo.
-    Such a row is treated like a 'done' one of the same operation on one condition: the
-    blake3 of dst matches moves.hash. On a mismatch it is a copy interrupted mid-write —
-    NOT deleted, reported in `stats.stray`. A 'planned' row with no dst never started.
+    Only undo files with matching journal identity and contents. Preserve the
+    ownership record on conflict so retries cannot mistake another file for ours.
 
     F97: a batch left with finished_at=NULL is closed here, or it goes on looking like
     "running right now" forever.
@@ -1758,7 +2004,7 @@ def undo(conn: sqlite3.Connection, batch_id: int | None = None,
     """
     if batch_id is None:
         row = conn.execute(
-            "SELECT MAX(batch_id) AS last_id FROM moves WHERE status = 'done'"
+            "SELECT MAX(batch_id) AS last_id FROM moves WHERE status IN ('done', 'planned')"
         ).fetchone()
         if row is None or row["last_id"] is None:
             raise ValueError("undo: no finished transfers to roll back")
@@ -1781,38 +2027,62 @@ def undo(conn: sqlite3.Connection, batch_id: int | None = None,
             progress(i, len(rows))
         src, dst = Path(r["src"]), Path(r["dst"])
         tail = r["status"] == "planned"
+        owner = _ownership(conn, r["id"])
+        name, identity, origin = owner or ("", "", "")
+        try:
+            owned = _discard_stage(dst, name, identity)
+        except OSError:
+            owned = False
+        if not owned:
+            stats.stray.append(str(dst))
+            if not tail:
+                stats.failed += 1
+            continue
+        if _resume_restore(conn, r, dst, identity, stats):
+            continue
         if not _fs(dst).exists():
             if tail:
-                continue  # the FS operation never started — nothing was written
+                try:
+                    with _guard(_fs(src), origin, r["hash"], False):
+                        conn.execute("UPDATE moves SET status = 'undone' WHERE id = ?", (r["id"],))
+                        conn.commit()
+                except FileNotFoundError:
+                    stats.missing += 1
+                except OSError:
+                    stats.failed += 1
+                    stats.stray.append(str(src))
+                continue
             _log.warning("undo: dst is missing, the status stays 'done': %s", dst)
             stats.missing += 1
             continue
-        if operation in ("copy", "link") or tail:
-            # A tail row is hashed whatever the operation is: only a full match proves
-            # the file at dst is ours and complete.
-            try:
-                dst_hash = file_hash(_fs(dst))[0]
-            except OSError as exc:
-                _log.warning("undo: the copy is unavailable, skipping: %s (%s)", dst, exc)
-                stats.failed += 1
-                continue
-            if dst_hash != r["hash"]:
-                if tail:
-                    _log.warning("undo: broken copy of an interrupted transfer, "
-                                 "NOT deleted: %s", dst)
-                    stats.stray.append(str(dst))
-                    continue
-                _log.warning("undo: the hash of the copy did not match, the copy was "
+        try:
+            dst_hash = file_hash(_fs(dst))[0]
+        except OSError as exc:
+            _log.warning("undo: the copy is unavailable, skipping: %s (%s)", dst, exc)
+            stats.failed += 1
+            continue
+        if dst_hash != r["hash"]:
+            if tail:
+                _log.warning("undo: broken copy of an interrupted transfer, "
                              "NOT deleted: %s", dst)
+                stats.stray.append(str(dst))
+                continue
+            _log.warning("undo: the hash of the copy did not match, the copy was "
+                         "NOT deleted: %s", dst)
+            stats.failed += 1
+            continue
+        if operation in ("copy", "link") or (tail and name and _fs(src).exists()):
+            try:
+                _remove_verified(_fs(dst), _fs(src), identity, origin, r["hash"])
+            except OSError as exc:
+                _log.warning("undo: check both files and retry: %s (%s)", dst, exc)
+                stats.stray.append(str(dst))
                 stats.failed += 1
                 continue
-            if operation in ("copy", "link"):
-                _fs(dst).unlink()
-                conn.execute("UPDATE moves SET status = 'undone' WHERE id = ?", (r["id"],))
-                conn.commit()
-                stats.undone += 1
-                continue
-            # a move batch's tail: the file belongs at src, not in the bin
+            conn.execute("UPDATE moves SET status = 'undone' WHERE id = ?", (r["id"],))
+            conn.commit()
+            stats.undone += 1
+            continue
         restore, n = src, 0
         while _fs(restore).exists():
             n += 1
@@ -1820,15 +2090,22 @@ def undo(conn: sqlite3.Connection, batch_id: int | None = None,
         if n:
             _log.warning("undo: %s is taken, restoring as %s", src, restore.name)
         try:
-            _transfer(dst, restore)
-        except TransferError as exc:
+            if _identity(_fs(dst)) != identity:
+                raise OSError("Destination was replaced")
+            # Negative stage IDs separate rollback copies from the forward journal.
+            conn.execute("CREATE TABLE IF NOT EXISTS transfer_restore "
+                         "(id INTEGER PRIMARY KEY, path TEXT NOT NULL)")
+            conn.execute("INSERT OR REPLACE INTO transfer_restore VALUES(?, ?)",
+                         (r["id"], str(restore)))
+            _reserve_copy(conn, -r["id"], identity=identity)
+            conn.commit()
+            with _journal_copy(conn, -r["id"]):
+                _transfer(dst, restore, r["hash"], restore_id=identity)
+        except (TransferError, OSError) as exc:
             _log.warning("undo: %s", exc)
             stats.failed += 1
             continue
-        conn.execute("UPDATE moves SET status = 'undone' WHERE id = ?", (r["id"],))
-        conn.execute("UPDATE files SET path = ? WHERE id = ?",
-                     (str(restore), r["file_id"]))
-        conn.commit()
+        _finish_restore(conn, r, restore)
         stats.undone += 1
     stats.dirs_removed = _remove_created_dirs(conn, batch_id)
     conn.execute(
@@ -2448,13 +2725,15 @@ def plan_album(cfg: Config, conn: sqlite3.Connection, kind: str, selector: str,
             "VALUES (?, ?, ?, ?, ?, 'planned')",
             (batch_id, item.file_id, str(item.src), str(item.dst), src_hash))
         move_id = cur.lastrowid
+        _reserve_transfer(conn, move_id, item.src, mode == "copy")
         conn.commit()  # invariant: the journal is committed BEFORE the FS operation
         try:
-            _transfer(item.src, item.dst, src_hash,
+            with _journal_copy(conn, move_id):
+                _transfer(item.src, item.dst, src_hash,
                      copy=(mode == "copy"), link=(mode == "link"))
         except TransferError as exc:
             _log.warning("album: %s", exc)
-            conn.execute("UPDATE moves SET status = 'failed' WHERE id = ?", (move_id,))
+            _failed_transfer(conn, move_id, item.dst)
             conn.commit()
             report.failed += 1
             continue

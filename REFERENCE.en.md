@@ -50,8 +50,7 @@
   **Review** (duplicates, blur, closed eyes), **Layout** (where things go and by what),
   **Slices** (queries, pins and built‑ins), **Moves** (what the last batch did, and undo).
 - **Trilingual** UI and folder names: **ru / en / ja**.
-- **Nothing leaves the machine.** Every model runs locally; the only outbound path is
-  optional Nominatim, which receives rounded **coordinates** and never a photograph.
+- Indexing works on CPU. Windows setup and optional models can download packages or weights. Photo analysis runs locally by default.
 - **Safe by design:** dry‑run, journal + `undo`, blake3 verification, never overwrites
   (suffix `_1`, `_2`).
 
@@ -244,16 +243,10 @@ Face recognition is optional. If you select it during setup or run it for the fi
 
 - **Sorting preserves file contents.** Sorting moves/copies files; EXIF is not rewritten.
 - **Preview the plan first.** `sorta sort` starts with a dry run. Use `--apply` to carry out the plan. `sorta undo` uses the journal for the last batch of file operations. It cannot recover deleted originals.
-- **Deleting means the recycle bin.** The review screens hand a file to `send2trash`;
-  the OS keeps it until you empty the bin. Note the split: `undo` replays the move
-  journal backwards, so a trashed file comes back from the bin and not from `undo`.
+- Recover files sent to the recycle bin there. Undoing copies or links can remove them directly.
 - **Keep a backup regardless.** Everything above is design. A backup is what covers
   the case where the design is wrong.
-- **No image ever leaves your machine.** Not "off by default" — there is no code
-  left that sends one. The cloud event‑naming provider was removed together with its
-  upload, and a test keeps it from returning quietly. The single outbound path is
-  optional Nominatim geocoding, which receives **rounded coordinates** and never a
-  photograph — see [SECURITY.md](SECURITY.md).
+- Online geocoding sends rounded GPS coordinates to Nominatim. With `naming.provider: local_vlm`, sample frames go to the Ollama server at `naming.vlm_base_url`. A remote address can send photos off your computer. [SECURITY.md](SECURITY.md)
 - **Documents** (passports, receipts, medical papers…) are collected into a local
   `_Documents/` review folder and processed only on your machine.
 - The web app binds to `127.0.0.1` only.
@@ -287,7 +280,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full setup and quality-gate detai
 MIT — see [LICENSE](LICENSE). Bundled/queried third‑party geo data has its own
 attribution requirements, and the model weights Sorta downloads at run time carry
 their own licences — the face model and the deep tier's VLM are **non‑commercial
-research only**. Both stages are opt‑in. See [NOTICE](NOTICE) `5.
+research only**. Both stages are opt‑in. See [NOTICE](NOTICE) §5.
 
 ## Release checks
 
@@ -313,3 +306,13 @@ python scripts/test_release_storage.py
 ```
 
 `--large-benchmark` · `SAFE_GENERATED` · `ACTIVE` · `PROTECTED` · `UNCERTAIN`
+
+## Doctor · GPU / CPU
+
+**Which device should I use?** The CPU is sufficient for indexing and duplicate checks. GPU acceleration needs compatible drivers and packages. Set `SORTA_DEVICE` before launch. The default `auto` prefers GPU and reports a switch to CPU where supported. Choose `cpu` for CPU only or `gpu` to stop on a GPU failure. After a failure, close other GPU tasks and retry, or choose CPU for that run.
+
+**How can I check?** Open Doctor in the installation you use. You can cancel the check. For CLI diagnostics run `sorta doctor --full --json`. A successful test covers the operation shown. A provider list alone cannot confirm execution. If both ONNX packages are present, validate a separate profile with one provider package. Preview the support report before sharing. Sorta does not upload it.
+
+**Do I need Qwen?** Only for optional deep analysis with the `vlm` dependencies, compatible Transformers and separate weights. Allow several GB of storage. For cached Qwen2.5-VL-3B-Instruct weights, an isolated environment with `USE_HUB_KERNELS=NO` and `HF_HUB_OFFLINE=1` can run without fetching Hub kernels. Missing weights must be prepared separately.
+
+[Device selection, diagnostics and recovery](docs/guide/user-guide.en.md#doctor--gpu--cpu)

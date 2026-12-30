@@ -5,45 +5,31 @@ Sorta processes personal photos and videos — including, potentially, images of
 
 ## Data handling principles
 
-- **Local by default.** All machine‑learning models (face detection/embeddings,
-  scene/landmark classification, text/OCR detection) run **on your machine**. Sorta
-  does not upload your images.
-- **No image ever leaves your machine — by construction, not by default.** There is
-  no code left in Sorta that sends a picture anywhere. The cloud event‑naming
-  provider (`naming.provider: claude`) was **removed** along with the upload it
-  performed, and a test refuses to let that string come back unnoticed. Event names
-  are produced by a local template or by a local VLM.
-- **One outbound path, and it carries coordinates.** `geo.provider: online` looks a
-  place up through Nominatim/OSM: it sends **rounded GPS coordinates**, never an
-  image, and the key says so in its name. Off by default — `offline` uses the
-  GeoNames data bundled with the package and needs no network at all.
-- **The program does fetch its own model weights, and nothing of yours travels with
-  them.** The first run of a tier that needs a model downloads it — CLIP and the VLM
-  from `huggingface.co`, the face model from insightface's own storage — and every run
-  after that is offline, because the weights are cached on disk. A request for a file
-  carries no photograph, no path and no metadata. A run says what it is about to
-  fetch, and how large it is, before it starts. To keep even that from happening, let
-  the Windows installer's wizard fetch them once during the install, or set
-  `HF_HUB_OFFLINE=1` — a setting Sorta never overrides, and under which a missing
-  model is an error rather than a download.
-- **Originals are never modified.** Sorting moves/copies files and never rewrites
-  EXIF. With `--copy`/`--link`, originals stay exactly where they are.
-- **Deleting is the recycle bin, not `unlink`.** The review screens hand a file to
-  `send2trash`, so the operating system holds it until the bin is emptied. `sorta
-  undo` is the move journal played backwards and covers moves: a trashed file comes
-  back from the bin, not from `undo`.
-- **Documents are collected locally.** Detected documents go to a local
-  `_Documents/` review folder for you to handle. They are processed only on your
-  machine.
-- **Local web app.** `sorta ui` binds to `127.0.0.1` only and is not reachable from
-  the network.
+- Sorta indexes files and runs built-in inference locally. The web interface listens on
+  `127.0.0.1`. Anyone with access to the local session may see private content.
+- Installing optional packages or running a model for the first time may contact
+  package servers and model hosts. Allow space for downloads and cached weights.
+  `HF_HUB_OFFLINE=1` restricts Hugging Face Hub access only.
+- Offline geocoding uses bundled GeoNames data. If you select `geo.provider: online`,
+  Nominatim receives rounded GPS coordinates.
+- Event names use a template by default. With `naming.provider: local_vlm`, Sorta
+  sends sample images to the Ollama endpoint in `naming.vlm_base_url`. It defaults
+  to localhost. A remote address can send photographs off the machine.
+- Doctor does not submit reports. Prefer the support JSON over raw console output
+  or logs, which may contain local paths. Review anything you choose to share.
+- Indexing and copying keep originals in place. Moving removes files from their
+  original locations. Hard links share data. Undo can remove copies and links
+  directly. Use the system recycle bin for items sent there and a backup for
+  anything permanently deleted.
+- GeoStack exports may contain paths, previews, names, locations and event data.
+  Share them only with trusted recipients.
 
 ## Your responsibilities
 
-- **Have a backup of the collection before the first `--apply`.** Dry‑run, the
-  journal, `undo`, blake3 verification and the recycle bin are a design meant to make
-  one unnecessary — they are not a guarantee, and no reading of this document should
-  be taken as one. This is the advice we would give about any tool that moves files.
+- Back up original files, settings and the index before applying changes.
+  Review the plan first. Stop other writers and preserve both copies if a
+  transfer reports a conflict. Undo cannot recover deleted originals.
+
 - The generated index (`sorta.db`) and any HTML plans/thumbnails contain metadata and
   derived thumbnails of your photos. Store them where you'd store the photos
   themselves, and exclude them from any accidental sharing.

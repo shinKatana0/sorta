@@ -45,9 +45,17 @@ from . import i18n, ui
 from .splash import _Splash
 from .config import configure_logging, load_config
 from .db import connect
-from .diagnostics import warn_if_geo_data_missing, warn_if_gpu_mismatch
+from .diagnostics import warn_if_geo_data_missing
+
+
 from .faults import Fault
 from .runlog import log_environment
+
+
+def warn_if_gpu_mismatch() -> None:
+    from .doctor import job
+    job.snapshot()
+
 
 _LOG = logging.getLogger(__name__)
 
@@ -55,12 +63,10 @@ DEFAULT_CONFIG = "config.yaml"
 # The same file `sorta ui` serves to the browser tab, read from the package rather than
 # from a copy: an icon that has to be kept in sync with another icon is two icons.
 ICON_PATH = Path(__file__).resolve().parent / "web" / "favicon.ico"
-# "Is the program on this port ours?" — a route that reads nothing and needs no body. A
-# foreign server may answer 200, so the SHAPE is checked too: `/api/env` carries
-# `gpu_profile`. The probe reads that one field, so a payload that grows stays
-# recognisable.
-PROBE_ROUTE = "/api/env"
-PROBE_FIELD = "gpu_profile"
+# A second shortcut click must not trigger package discovery or nvidia-smi.
+# The startup snapshot is served from memory even during the first launch.
+PROBE_ROUTE = "/api/startup"
+PROBE_FIELDS = frozenset({"ready", "step", "steps", "done", "elapsed"})
 PROBE_TIMEOUT = 2.0
 QUIT_TIMEOUT = 15.0
 
@@ -309,14 +315,14 @@ def sorta_is_serving(port: int, *, timeout: float = PROBE_TIMEOUT) -> bool:
             payload = json.loads(resp.read())
     except (OSError, ValueError):  # urllib.error.*/timeouts subclass OSError; JSON, ValueError
         return False
-    return isinstance(payload, dict) and PROBE_FIELD in payload
+    return isinstance(payload, dict) and PROBE_FIELDS.issubset(payload)
 
 
 def port_holder(port: int, *, timeout: float = PROBE_TIMEOUT) -> str:
     """Who holds `port` — `PORT_FREE`, `PORT_OURS` or `PORT_STRANGER`.
 
     Two questions in the order they can be answered: is anything listening at all (a
-    plain TCP connect), and if so, is it Sorta (`/api/env`). Port 0 is "let the OS
+    plain TCP connect), and if so, is it Sorta (`/api/startup`). Port 0 is "let the OS
     choose" and is nobody's by definition.
     """
     if port <= 0:
@@ -527,6 +533,8 @@ def start(cfg: Any, conn: Any, *, port: int = ui.DEFAULT_PORT,
             _serve_until_closed(port, lang, url, serving, ask=ask,
                                 icon_factory=icon_factory)
         finally:
+            from .doctor import job
+            job.close()
             httpd.server_close()
         return 0
     finally:

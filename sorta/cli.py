@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import stat
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Callable
 
@@ -29,7 +30,6 @@ from .diagnostics import (
     gpu_health,
     memory_health,
     warn_if_geo_data_missing,
-    warn_if_gpu_mismatch,
 )
 from .events import add_manual_event, build_events, rename_event
 from .faces import (
@@ -305,11 +305,13 @@ def _cmd_index(config_path: str, src: str | None = None) -> None:
         cfg.sources = [Path(src).resolve()]
     if not cfg.sources:
         raise ValueError(_t("cli.index.no_source", lang))
-    conn = connect(cfg.database)
-    with progress_task(_t("cli.progress.index", lang)) as cb:
-        stats = run_index(cfg, conn, progress=lambda s: cb(s.scanned, None))
-        dups = assign_duplicates(conn, cfg.dedup.canonical_strategy)
-    print(_summarize_index(stats, dups, lang))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            with progress_task(_t("cli.progress.index", lang)) as cb:
+                stats = run_index(cfg, conn, progress=lambda s: cb(s.scanned, None))
+                dups = assign_duplicates(conn, cfg.dedup.canonical_strategy)
+            print(_summarize_index(stats, dups, lang))
 
 
 def _summarize_refresh(stats, lang: Lang) -> str:
@@ -327,13 +329,15 @@ def _cmd_refresh_exif(config_path: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    with stage_timer("refresh-exif") as stage, progress_task(
-            _t("cli.progress.refresh_exif", lang)) as cb:
-        stats = refresh_exif(cfg, conn, progress=observe(stage, cb))
-    print(_summarize_refresh(stats, lang))
-    if stats.recovered_gps:
-        print(_t("cli.refresh.rerun_geo", lang))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            with stage_timer("refresh-exif") as stage, progress_task(
+                    _t("cli.progress.refresh_exif", lang)) as cb:
+                stats = refresh_exif(cfg, conn, progress=observe(stage, cb))
+            print(_summarize_refresh(stats, lang))
+            if stats.recovered_gps:
+                print(_t("cli.refresh.rerun_geo", lang))
 
 
 def _cmd_add_excludes(config_path: str, src: str | None, values: list[str]) -> None:
@@ -359,48 +363,56 @@ def _cmd_geo(config_path: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    with progress_task(_t("cli.progress.geo", lang)) as cb:
-        stats = resolve_places(cfg, conn, progress=cb)
-    print(_summarize_geo(stats, lang))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            with progress_task(_t("cli.progress.geo", lang)) as cb:
+                stats = resolve_places(cfg, conn, progress=cb)
+            print(_summarize_geo(stats, lang))
 
 
 def _cmd_faces(config_path: str, rescan: bool = False, limit: int | None = None) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    title = _t("cli.progress.faces_rescan" if rescan else "cli.progress.faces", lang)
-    with progress_task(title, phase_labels=_cluster_phase_labels(lang)) as cb:
-        face_stats, cl_stats = detect_and_cluster(cfg, conn, progress=cb,
-                                                  rescan=rescan, limit=limit)
-    print(_summarize_faces(face_stats, cl_stats, lang))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            title = _t("cli.progress.faces_rescan" if rescan else "cli.progress.faces", lang)
+            with progress_task(title, phase_labels=_cluster_phase_labels(lang)) as cb:
+                face_stats, cl_stats = detect_and_cluster(cfg, conn, progress=cb,
+                                                          rescan=rescan, limit=limit)
+            print(_summarize_faces(face_stats, cl_stats, lang))
 
 
 def _cmd_landmarks(config_path: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    with progress_task(_t("cli.progress.landmarks", lang),
-                       phase_labels=_download_phase_labels(lang)) as cb:
-        # F222: through the announcing factory, so this command says what it downloads
-        # too. Still lazy — a run with no unknown places builds no model and prints no
-        # sentence about one.
-        stats = detect_landmarks(
-            cfg, conn, classifier=_LazySharedClassifier(
-                lambda: _build_clip(cfg, "landmarks", cb)), progress=cb)
-    print(_summarize_landmarks(stats, lang))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            with progress_task(_t("cli.progress.landmarks", lang),
+                               phase_labels=_download_phase_labels(lang)) as cb:
+                # F222: through the announcing factory, so this command says what it downloads
+                # too. Still lazy — a run with no unknown places builds no model and prints no
+                # sentence about one.
+                stats = detect_landmarks(
+                    cfg, conn, classifier=_LazySharedClassifier(
+                        lambda: _build_clip(cfg, "landmarks", cb)), progress=cb)
+            print(_summarize_landmarks(stats, lang))
 
 
 def _cmd_phash(config_path: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    with progress_task(_t("cli.progress.phash", lang)) as cb:
-        n = compute_phashes(cfg, conn, progress=cb)
-    print(_t("cli.phash.done", lang, n=n))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            with progress_task(_t("cli.progress.phash", lang)) as cb:
+                n = compute_phashes(cfg, conn, progress=cb)
+            print(_t("cli.phash.done", lang, n=n))
 
 
 def _quality_overrides(cfg, *, pets: bool | None = None):
@@ -420,13 +432,15 @@ def _cmd_junk(config_path: str, *, pets: bool | None = None) -> None:
     cfg = _quality_overrides(load_config(config_path), pets=pets)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    with progress_task(_t("cli.progress.junk", lang),
-                       phase_labels={**_junk_phase_labels(lang),
-                                     **_download_phase_labels(lang)}) as cb:
-        stats = classify_junk(cfg, conn, classifier=_LazySharedClassifier(
-            lambda: _build_clip(cfg, "junk", cb)), progress=cb)
-    print(_summarize_junk(stats, lang))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            with progress_task(_t("cli.progress.junk", lang),
+                               phase_labels={**_junk_phase_labels(lang),
+                                             **_download_phase_labels(lang)}) as cb:
+                stats = classify_junk(cfg, conn, classifier=_LazySharedClassifier(
+                    lambda: _build_clip(cfg, "junk", cb)), progress=cb)
+            print(_summarize_junk(stats, lang))
 
 
 def _cmd_classify(config_path: str) -> None:
@@ -438,24 +452,28 @@ def _cmd_classify(config_path: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    with progress_task(_t("cli.progress.classify", lang),
-                       phase_labels={**_junk_phase_labels(lang),
-                                     **_download_phase_labels(lang)}) as cb:
-        stats = classify_junk(cfg, conn, classifier=_LazySharedClassifier(
-            lambda: _build_clip(cfg, "classify", cb)), verdicts_only=True, progress=cb)
-    print(_summarize_junk(stats, lang))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            with progress_task(_t("cli.progress.classify", lang),
+                               phase_labels={**_junk_phase_labels(lang),
+                                             **_download_phase_labels(lang)}) as cb:
+                stats = classify_junk(cfg, conn, classifier=_LazySharedClassifier(
+                    lambda: _build_clip(cfg, "classify", cb)), verdicts_only=True, progress=cb)
+            print(_summarize_junk(stats, lang))
 
 
 def _cmd_events(config_path: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    with progress_task(_t("cli.progress.events", lang)) as cb:
-        stats = build_events(cfg, conn, progress=cb)
-        name_events(cfg, conn)  # naming by the provider (template by default)
-    print(_summarize_events(stats, lang))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            with progress_task(_t("cli.progress.events", lang)) as cb:
+                stats = build_events(cfg, conn, progress=cb)
+                name_events(cfg, conn)  # naming by the provider (template by default)
+            print(_summarize_events(stats, lang))
 
 
 # --- F222: a stage says what it is downloading, and why it could not ---------
@@ -652,10 +670,7 @@ def _cmd_run(config_path: str, by: str | None = None, dest: str | None = None,
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    # `probe_gpu=True`: this run loads torch one line down anyway, so the header may
-    # as well carry the real answer instead of "not loaded".
-    log_environment(probe_gpu=True)  # F69: versions, package origin, GPU, geo data
-    warn_if_gpu_mismatch()  # F63: loud if torch is CPU-only while a GPU is expected
+    log_environment()
     warn_if_geo_data_missing()  # F65: an unreadable geo base empties every place
     _print_low_memory_warning(lang)  # F237: nothing prints once the kernel steps in
     if src:  # an explicit source overrides config sources for this run
@@ -670,112 +685,115 @@ def _cmd_run(config_path: str, by: str | None = None, dest: str | None = None,
     if landmarks is not None:
         cfg = dataclasses.replace(
             cfg, features=dataclasses.replace(cfg.features, landmarks=landmarks))
-    conn = connect(cfg.database)
-    try:
-        enabled_optional = {"faces": faces, "events": events,
-                            "landmarks": bool(cfg.features.landmarks)}
-        steps = [(name, fn) for name, fn in _pipeline_steps()
-                 if name not in _OPTIONAL_STAGES or enabled_optional[name]]
-        for line in skipped_stage_notes(
-                cfg, [name for name in _OPTIONAL_STAGES if not enabled_optional[name]],
-                lang):
-            print(line)
-        for i, (name, fn) in enumerate(steps, 1):
-            print(_t("cli.run.stage", lang, index=i, total=len(steps), name=name))
-            # F69: the per-stage timing goes to the run log, so "which stage ate the
-            # three hours" is answerable after the fact instead of by eye.
-            # F100: one map for the whole pipeline — the keys of the two stages that
-            # report phases do not overlap (cluster_* vs junk_*), and the loop does not
-            # know which stage it is about to run.
-            with stage_timer(name) as stage, progress_task(
-                    name,
-                    phase_labels={**_cluster_phase_labels(lang),
-                                  **_junk_phase_labels(lang),
-                                  **_download_phase_labels(lang)}) as cb:
-                # F166: the run log reads the same callback the bar does, so a stage
-                # with no phases of its own (index, geo, faces, ...) also says where it
-                # is while it runs instead of only where it ended.
-                summary = fn(cfg, conn, observe(stage, cb))  # type: ignore[operator]
-            for line in str(summary).splitlines():
-                print(f"  {line}")
-        if by:
-            plan_dest = Path(dest) if dest else None  # None -> in-place (source root)
-            print(_t("cli.run.plan", lang, by=by, dest=dest or "in-place"))
-            with progress_task(f"plan {by}") as cb:
-                plan_and_sort(cfg, conn, by, plan_dest, apply=False, progress=cb)
-    finally:
-        conn.close()
-    print("\n" + _t("cli.run.finished", lang))
+    from .recovery import processing
+    with processing(Path(cfg.database)) as owner:
+        conn = connect(cfg.database)
+        try:
+            enabled_optional = {"faces": faces, "events": events,
+                                "landmarks": bool(cfg.features.landmarks)}
+            steps = [(name, fn) for name, fn in _pipeline_steps()
+                     if name not in _OPTIONAL_STAGES or enabled_optional[name]]
+            for line in skipped_stage_notes(
+                    cfg, [name for name in _OPTIONAL_STAGES if not enabled_optional[name]],
+                    lang):
+                print(line)
+            for i, (name, fn) in enumerate(steps, 1):
+                print(_t("cli.run.stage", lang, index=i, total=len(steps), name=name))
+                # F69: the per-stage timing goes to the run log, so "which stage ate the
+                # three hours" is answerable after the fact instead of by eye.
+                # F100: one map for the whole pipeline — the keys of the two stages that
+                # report phases do not overlap (cluster_* vs junk_*), and the loop does not
+                # know which stage it is about to run.
+                with stage_timer(name) as stage, progress_task(
+                        name,
+                        phase_labels={**_cluster_phase_labels(lang),
+                                      **_junk_phase_labels(lang),
+                                      **_download_phase_labels(lang)}) as cb:
+                    # F166: the run log reads the same callback the bar does, so a stage
+                    # with no phases of its own (index, geo, faces, ...) also says where it
+                    # is while it runs instead of only where it ended.
+                    summary = fn(cfg, conn, observe(stage, cb))  # type: ignore[operator]
+                owner.check()
+                for line in str(summary).splitlines():
+                    print(f"  {line}")
+            if by:
+                plan_dest = Path(dest) if dest else None  # None -> in-place (source root)
+                print(_t("cli.run.plan", lang, by=by, dest=dest or "in-place"))
+                with progress_task(f"plan {by}") as cb:
+                    plan_and_sort(cfg, conn, by, plan_dest, apply=False, progress=cb)
+        finally:
+            conn.close()
+        print("\n" + _t("cli.run.finished", lang))
 
 
 def _cmd_stats(config_path: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    q = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
-    total = q("SELECT COUNT(*) FROM files WHERE error IS NULL")
-    if not total:
-        print(_t("cli.stats.empty", lang))
-        return
-    print(_t("cli.stats.files", lang, total=total,
-             errors=q("SELECT COUNT(*) FROM files WHERE error IS NOT NULL")))
-    with_gps = q("SELECT COUNT(*) FROM files WHERE gps_lat IS NOT NULL")
-    print(_t("cli.stats.gps", lang, n=with_gps, pct=with_gps * 100 // total))
-    for src in ("exif", "filename", "mtime"):
-        n = conn.execute("SELECT COUNT(*) FROM files WHERE taken_at_source = ?", (src,)).fetchone()[0]
-        print(_t("cli.stats.date_source", lang, source=src, n=n, pct=n * 100 // total))
-    print(_t("cli.stats.dupes", lang,
-             n=q("SELECT COUNT(*) FROM files WHERE dup_of IS NOT NULL")))
-    places_total = q("SELECT COUNT(*) FROM places")
-    if places_total:
-        print(_t("cli.stats.geo_total", lang, n=places_total))
-        for conf, n in conn.execute(
-            "SELECT confidence, COUNT(*) FROM places GROUP BY confidence ORDER BY 2 DESC"
-        ):
-            print(_t("cli.stats.geo_confidence", lang, confidence=conf, n=n,
-                     pct=n * 100 // places_total))
-    n_faces = q("SELECT COUNT(*) FROM faces WHERE bbox != '[]'")
-    if n_faces:
-        n_clusters = q("SELECT COUNT(*) FROM face_clusters WHERE merged_into IS NULL")
-        n_named = q("SELECT COUNT(*) FROM face_clusters "
-                    "WHERE merged_into IS NULL AND label IS NOT NULL")
-        print(_t("cli.stats.faces", lang, faces=n_faces, clusters=n_clusters,
-                 named=n_named))
+    with closing(connect(cfg.database)) as conn:
+        q = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+        total = q("SELECT COUNT(*) FROM files WHERE error IS NULL")
+        if not total:
+            print(_t("cli.stats.empty", lang))
+            return
+        print(_t("cli.stats.files", lang, total=total,
+                 errors=q("SELECT COUNT(*) FROM files WHERE error IS NOT NULL")))
+        with_gps = q("SELECT COUNT(*) FROM files WHERE gps_lat IS NOT NULL")
+        print(_t("cli.stats.gps", lang, n=with_gps, pct=with_gps * 100 // total))
+        for src in ("exif", "filename", "mtime"):
+            n = conn.execute("SELECT COUNT(*) FROM files WHERE taken_at_source = ?", (src,)).fetchone()[0]
+            print(_t("cli.stats.date_source", lang, source=src, n=n, pct=n * 100 // total))
+        print(_t("cli.stats.dupes", lang,
+                 n=q("SELECT COUNT(*) FROM files WHERE dup_of IS NOT NULL")))
+        places_total = q("SELECT COUNT(*) FROM places")
+        if places_total:
+            print(_t("cli.stats.geo_total", lang, n=places_total))
+            for conf, n in conn.execute(
+                "SELECT confidence, COUNT(*) FROM places GROUP BY confidence ORDER BY 2 DESC"
+            ):
+                print(_t("cli.stats.geo_confidence", lang, confidence=conf, n=n,
+                         pct=n * 100 // places_total))
+        n_faces = q("SELECT COUNT(*) FROM faces WHERE bbox != '[]'")
+        if n_faces:
+            n_clusters = q("SELECT COUNT(*) FROM face_clusters WHERE merged_into IS NULL")
+            n_named = q("SELECT COUNT(*) FROM face_clusters "
+                        "WHERE merged_into IS NULL AND label IS NOT NULL")
+            print(_t("cli.stats.faces", lang, faces=n_faces, clusters=n_clusters,
+                     named=n_named))
 
 
 def _cmd_dupes(config_path: str, near: bool = False) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    if near:
-        have_phash = conn.execute(
-            "SELECT COUNT(*) FROM files WHERE phash IS NOT NULL").fetchone()[0]
-        if not have_phash:
-            print(_t("cli.dupes.no_phash", lang))
+    with closing(connect(cfg.database)) as conn:
+        if near:
+            have_phash = conn.execute(
+                "SELECT COUNT(*) FROM files WHERE phash IS NOT NULL").fetchone()[0]
+            if not have_phash:
+                print(_t("cli.dupes.no_phash", lang))
+                return
+            groups = near_duplicate_groups(conn, cfg.index.phash_max_distance)
+            if not groups:
+                print(_t("cli.dupes.near_none", lang))
+                return
+            for group in groups:
+                print(_t("cli.dupes.near_group", lang, n=len(group)))
+                for r in group:
+                    print(_t("cli.dupes.near_item", lang, path=r["path"], size=r["size"]))
+            print("\n" + _t("cli.dupes.near_total", lang, n=len(groups),
+                            threshold=cfg.index.phash_max_distance))
             return
-        groups = near_duplicate_groups(conn, cfg.index.phash_max_distance)
-        if not groups:
-            print(_t("cli.dupes.near_none", lang))
+        rows = conn.execute(
+            """SELECT c.path AS canon, f.path AS dup FROM files f
+               JOIN files c ON f.dup_of = c.id ORDER BY c.path"""
+        ).fetchall()
+        if not rows:
+            print(_t("cli.dupes.exact_none", lang))
             return
-        for group in groups:
-            print(_t("cli.dupes.near_group", lang, n=len(group)))
-            for r in group:
-                print(_t("cli.dupes.near_item", lang, path=r["path"], size=r["size"]))
-        print("\n" + _t("cli.dupes.near_total", lang, n=len(groups),
-                        threshold=cfg.index.phash_max_distance))
-        return
-    rows = conn.execute(
-        """SELECT c.path AS canon, f.path AS dup FROM files f
-           JOIN files c ON f.dup_of = c.id ORDER BY c.path"""
-    ).fetchall()
-    if not rows:
-        print(_t("cli.dupes.exact_none", lang))
-        return
-    for r in rows:
-        print(_t("cli.dupes.exact_item", lang, dup=r["dup"], canon=r["canon"]))
-    print("\n" + _t("cli.dupes.exact_total", lang, n=len(rows)))
+        for r in rows:
+            print(_t("cli.dupes.exact_item", lang, dup=r["dup"], canon=r["canon"]))
+        print("\n" + _t("cli.dupes.exact_total", lang, n=len(rows)))
 
 
 def _stub(name: str, doc: str, lang: Lang):
@@ -1060,7 +1078,11 @@ def _cmd_relocate(config_path: str, old_prefix: str, new_prefix: str, *,
     """
     cfg = load_config(config_path)
     try:
-        plan = relocate(cfg.database, old_prefix, new_prefix, apply=apply)
+        from contextlib import nullcontext
+
+        from .recovery import writer
+        with writer(Path(cfg.database)) if apply else nullcontext():
+            plan = relocate(cfg.database, old_prefix, new_prefix, apply=apply)
     except RelocateError as exc:
         raise SystemExit(str(exc)) from exc
     print(format_plan(plan))
@@ -1092,11 +1114,13 @@ def _cmd_cache(config_path: str, *, clear: bool = False, clear_geo: bool = False
     lang = _lang(cfg)
     directory = imaging.preview_dir()
     if clear_geo:
-        conn = connect(cfg.database)
-        try:
-            removed = clear_geo_cache(conn)
-        finally:
-            conn.close()
+        from .recovery import writer
+        with writer(Path(cfg.database)):
+            conn = connect(cfg.database)
+            try:
+                removed = clear_geo_cache(conn)
+            finally:
+                conn.close()
         print(_t("cli.cache.geo_cleared", lang, n=removed))
     if clear:
         imaging.preview_cache_clear()
@@ -1121,60 +1145,62 @@ def _cmd_cache(config_path: str, *, clear: bool = False, clear_geo: bool = False
 
 
 def _cmd_ui(config_path: str, port: int) -> None:
-    """Serve the web app — and check the machine BEHIND that, not in front of it.
-
-    `warn_if_gpu_mismatch` imports torch: 3.76 s on a fast machine, far more on a cold
-    disk, and none of it is needed to answer a request. F227 moved it behind the bind for
-    the tray; this is the same move for the command, so the address is printed and the
-    page answers while the probe is still running. The warning still arrives, on the
-    console it was always written to.
-    """
-    import threading
-
+    """Bind without invoking any hardware diagnostics."""
     from .ui import serve as ui_serve
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
-    conn = connect(cfg.database)
-    threading.Thread(target=warn_if_gpu_mismatch, daemon=True,
-                     name="gpu-check").start()
-    ui_serve(cfg, conn, port=port, config_path=config_path)
+    with closing(connect(cfg.database)) as conn:
+        ui_serve(cfg, conn, port=port, config_path=config_path)
 
 
 def _cmd_faces_label(config_path: str, cluster_id: int, name: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
-    root = label_cluster(connect(cfg.database), cluster_id, name)
-    print(_t("cli.faces.labeled", _lang(cfg), cluster=root, name=name))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            root = label_cluster(conn, cluster_id, name)
+        print(_t("cli.faces.labeled", _lang(cfg), cluster=root, name=name))
 
 
 def _cmd_faces_merge(config_path: str, src_id: int, dst_id: int) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
-    root = merge_clusters(connect(cfg.database), src_id, dst_id)
-    print(_t("cli.faces.merged", _lang(cfg), src=src_id, dst=root))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            root = merge_clusters(conn, src_id, dst_id)
+        print(_t("cli.faces.merged", _lang(cfg), src=src_id, dst=root))
 
 
 def _cmd_faces_sheet(config_path: str, cluster_id: int, out_html: Path) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
-    n = export_contact_sheet(connect(cfg.database), cluster_id, out_html)
+    with closing(connect(cfg.database)) as conn:
+        n = export_contact_sheet(conn, cluster_id, out_html)
     print(_t("cli.faces.sheet_done", _lang(cfg), n=n, path=out_html))
 
 
 def _cmd_events_rename(config_path: str, event_id: int, name: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
-    rename_event(connect(cfg.database), event_id, name)
-    print(_t("cli.events.renamed", _lang(cfg), event_id=event_id, name=name))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            rename_event(conn, event_id, name)
+        print(_t("cli.events.renamed", _lang(cfg), event_id=event_id, name=name))
 
 
 def _cmd_events_add(config_path: str, name: str, date_from: str,
                     date_to: str) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
-    eid = add_manual_event(connect(cfg.database), name, date_from, date_to)
-    print(_t("cli.events.added", _lang(cfg), event_id=eid, name=name,
-             date_from=date_from, date_to=date_to))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            eid = add_manual_event(conn, name, date_from, date_to)
+        print(_t("cli.events.added", _lang(cfg), event_id=eid, name=name,
+                 date_from=date_from, date_to=date_to))
 
 
 def _cmd_sort(config_path: str, by: str, dest: Path | None = None, *,
@@ -1185,21 +1211,23 @@ def _cmd_sort(config_path: str, by: str, dest: Path | None = None, *,
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    with progress_task(f"sort --by {by}") as cb:
-        report = plan_and_sort(cfg, conn, by, dest, apply=apply, copy=copy,
-                               where=where or [],
-                               thumbnails=thumbnails, dedupe=dedupe,
-                               delete_worse_dupes=delete_worse_dupes,
-                               exclude=exclude or [], progress=cb)
-    if apply:
-        # Copy and move are two whole sentences, not one sentence with the verb
-        # pasted in: the word order around the counts is not the same everywhere.
-        extra = (_t("cli.sort.deleted_dupes", lang, n=report.deleted)
-                 if report.deleted else "")
-        print(_t("cli.sort.copied" if copy else "cli.sort.moved", lang,
-                 moved=report.moved, in_place=report.skipped_in_place,
-                 failed=report.failed, extra=extra))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        with closing(connect(cfg.database)) as conn:
+            with progress_task(f"sort --by {by}") as cb:
+                report = plan_and_sort(cfg, conn, by, dest, apply=apply, copy=copy,
+                                       where=where or [],
+                                       thumbnails=thumbnails, dedupe=dedupe,
+                                       delete_worse_dupes=delete_worse_dupes,
+                                       exclude=exclude or [], progress=cb)
+            if apply:
+                # Copy and move are two whole sentences, not one sentence with the verb
+                # pasted in: the word order around the counts is not the same everywhere.
+                extra = (_t("cli.sort.deleted_dupes", lang, n=report.deleted)
+                         if report.deleted else "")
+                print(_t("cli.sort.copied" if copy else "cli.sort.moved", lang,
+                         moved=report.moved, in_place=report.skipped_in_place,
+                         failed=report.failed, extra=extra))
 
 
 def _search_unavailable(exc: EmbeddingsMissing, lang: Lang) -> str:
@@ -1259,7 +1287,9 @@ def _cmd_search(config_path: str, query: str, limit: int | None = None,
             _print_person_frames(conn, cfg, person, query, lang, limit)
             return
         try:
-            hits = search_text(cfg, conn, query, limit=limit)
+            from .recovery import computing
+            with computing():
+                hits = search_text(cfg, conn, query, limit=limit)
         except EmbeddingsMissing as exc:
             raise SystemExit(_search_unavailable(exc, lang)) from None
         paths = file_paths(conn, [file_id for file_id, _score in hits])
@@ -1278,18 +1308,19 @@ def _cmd_album(config_path: str, kind: str, selector: str, dest: Path, *,
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
     lang = _lang(cfg)
-    conn = connect(cfg.database)
-    with progress_task(f"album {kind} {selector}"):
-        try:
-            report = plan_album(cfg, conn, kind, selector, dest, mode=mode,
-                                where=where or [], apply=apply, album_name=name)
-        except EmbeddingsMissing as exc:  # F129: only kind='query' can raise this
-            raise SystemExit(_search_unavailable(exc, lang)) from None
-    if apply:
-        extra = (_t("cli.album.blocked_multi", lang, n=report.blocked_multi)
-                 if report.blocked_multi else "")
-        print(_t("cli.album.done", lang, name=report.album_name,
-                 transferred=report.transferred, failed=report.failed, extra=extra))
+    with closing(connect(cfg.database)) as conn:
+        from .recovery import writer
+        with writer(Path(cfg.database)), progress_task(f"album {kind} {selector}"):
+            try:
+                report = plan_album(cfg, conn, kind, selector, dest, mode=mode,
+                                    where=where or [], apply=apply, album_name=name)
+            except EmbeddingsMissing as exc:  # F129: only kind='query' can raise this
+                raise SystemExit(_search_unavailable(exc, lang)) from None
+        if apply:
+            extra = (_t("cli.album.blocked_multi", lang, n=report.blocked_multi)
+                     if report.blocked_multi else "")
+            print(_t("cli.album.done", lang, name=report.album_name,
+                     transferred=report.transferred, failed=report.failed, extra=extra))
 
 
 def _cmd_reset(config_path: str, *, clear_geo: bool = False,
@@ -1304,20 +1335,24 @@ def _cmd_reset(config_path: str, *, clear_geo: bool = False,
     if confirm is not None:
         confirm(_t("cli.reset.confirm", lang,
                    extra=_t("cli.reset.confirm_geo", lang) if clear_geo else ""))
-    conn = connect(cfg.database)
-    try:
-        reset_index(conn, clear_geo=clear_geo)
-    finally:
-        conn.close()
-    print(_t("cli.reset.done", lang,
-             extra=_t("cli.reset.done_geo", lang) if clear_geo else ""))
+    from .recovery import processing
+    with processing(Path(cfg.database)):
+        conn = connect(cfg.database)
+        try:
+            reset_index(conn, clear_geo=clear_geo)
+        finally:
+            conn.close()
+        print(_t("cli.reset.done", lang,
+                 extra=_t("cli.reset.done_geo", lang) if clear_geo else ""))
 
 
 def _cmd_undo(config_path: str, batch: int | None = None) -> None:
     cfg = load_config(config_path)
     configure_logging(cfg.log_level)
-    with progress_task("undo") as cb:
-        stats = undo_batch(connect(cfg.database), batch, progress=cb)
+    from .recovery import writer
+    with writer(Path(cfg.database)), progress_task("undo") as cb:
+        with closing(connect(cfg.database)) as conn:
+            stats = undo_batch(conn, batch, progress=cb)
     print(_t("cli.undo.done", _lang(cfg), batch=stats.batch_id, undone=stats.undone,
              missing=stats.missing, failed=stats.failed, dirs=stats.dirs_removed))
 
@@ -1397,8 +1432,25 @@ def build_app(lang: Lang) -> typer.Typer:
         _cmd_junk(config, pets=pets)
 
     @app.command(help=h("cli.help.doctor"))
-    def doctor(config: str = cfg_opt):
-        _cmd_doctor(config)
+    def doctor(config: str = cfg_opt, full: bool = typer.Option(False, "--full"),
+               as_json: bool = typer.Option(False, "--json")):
+        if not (full or as_json):
+            _cmd_doctor(config)
+            return
+        import json
+
+        from .doctor import Job
+        check = Job()
+        check.start(full)
+        try:
+            check.thread.join()
+        finally:
+            check.close()
+        result = check.snapshot()
+        typer.echo(json.dumps(result["support"]) if as_json else "\n".join(
+            f"{k}: {v}" for k, v in result["checks"].items()))
+        if result["state"] != "done":
+            raise typer.Exit(1)
 
     @app.command("cache", help=h("cli.help.cache"))
     def cache_cmd(
@@ -1637,11 +1689,20 @@ app = build_app(_startup_lang()) if _TYPER_AVAILABLE else None
 
 
 def main():
+    if sys.argv[1:] == ["--version"]:
+        print(__version__)
+        return
     _configure_runtime()
-    if app is not None:
-        app()
-    else:  # no typer: the same commands and the same help, through argparse
-        _argparse_main(_startup_lang())
+    from .recovery import Busy, Interrupted
+    try:
+        if app is not None:
+            app()
+        else:
+            _argparse_main(_startup_lang())
+    except Busy:
+        raise SystemExit(_t("cli.run.busy", _startup_lang())) from None
+    except Interrupted:
+        raise SystemExit(_t("cli.run.interrupted", _startup_lang())) from None
 
 
 if __name__ == "__main__":

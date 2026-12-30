@@ -55,6 +55,7 @@ _UI_STRINGS: dict[str, dict[str, str]] = {
         "ru": "Путь к папке с фото", "en": "Path to photo folder",
         "ja": "写真フォルダのパス",
     },
+    "process_cpu_once": {"ru": "CPU на один запуск", "en": "CPU for this run", "ja": "今回のみ CPU"},
     "process_start_button": {"ru": "Обработать", "en": "Process", "ja": "処理する"},
     "process_browse_button": {"ru": "Обзор…", "en": "Browse…", "ja": "参照…"},
     "process_deep_label": {
@@ -1418,9 +1419,9 @@ _UI_STRINGS: dict[str, dict[str, str]] = {
         "ja": "中止しました: {n} 件を元に戻しました。続けるにはもう一度「元に戻す」を押してください。",
     },
     "undo_stray_title": {
-        "ru": "Битые копии прерванного переноса — не удалены, проверьте вручную:",
-        "en": "Broken copies from an interrupted transfer — not deleted, check by hand:",
-        "ja": "中断された転送による壊れたコピー — 削除していません。手動で確認してください:",
+        "ru": "Файлы сохранены. Сравните их с оригиналами перед повторной отменой:",
+        "en": "Files kept. Compare them with the originals before retrying Undo:",
+        "ja": "ファイルを保持しました。元のファイルと比較してから、もう一度取り消してください:",
     },
     "undo_nothing_to_undo": {
         "ru": "Откатывать нечего.", "en": "Nothing to roll back.",
@@ -3420,9 +3421,9 @@ _UI_STRINGS.update({
         "ja": "コピー先がすでに存在します。上書きは禁止されています: {dst}",
     },
     "fault_sorter_check_failed": {
-        "ru": "проверка после переноса не прошла: {dst}",
-        "en": "the check after the transfer did not pass: {dst}",
-        "ja": "転送後の確認に失敗しました: {dst}",
+        "ru": "не удалось подтвердить перенос. Сохраните обе версии и проверьте файлы перед повтором: {dst}",
+        "en": "transfer could not be verified. Keep both versions and compare the files before retrying: {dst}",
+        "ja": "転送を確認できませんでした。両方のファイルを残し、内容を比較してから再試行してください: {dst}",
     },
     "fault_tray_icon_unreadable": {
         "ru": "не удалось прочитать {icon}: {error}",
@@ -3467,6 +3468,8 @@ _UI_STRINGS.update({
         "ja": "振り分けが停止しました: {error}。すでに移動したものは「移動」タブから"
               "元に戻せます。",
     },
+    "fault_compute_busy": {lang: i18n.cli_text("cli.run.busy", lang) for lang in _TIER_LANGS},
+    "fault_compute_stopped": {lang: i18n.cli_text("cli.run.interrupted", lang) for lang in _TIER_LANGS},
     "fault_plan_not_rebuilt": {
         "ru": "план не обновлён: {error}",
         "en": "the plan was not rebuilt: {error}",

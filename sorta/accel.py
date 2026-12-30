@@ -1,17 +1,12 @@
 """F214: the one place that asks the machine what it can compute on.
 
-The question used to be answered four times, in four stages, by four copies of the same
-two lines — `"cuda" if torch.cuda.is_available() else "cpu"` in `naming` and
-`landmarks`, `["CUDAExecutionProvider", "CPUExecutionProvider"]` in `faces` and `junk`.
-Four copies of a two-branch decision survive exactly as long as there are two branches;
-the third rung (Apple Silicon) is what this feature adds.
+SORTA_DEVICE defaults to auto. Explicit CPU bypasses acceleration.
+Required GPU refuses a missing CUDA backend.
 
     torch          CUDA -> MPS -> CPU
     onnxruntime    CUDA -> CoreML -> CPU
 
-**Absence is not an error.** Every rung is probed, and a machine without any of them
-lands on the CPU with nothing logged — the ordinary case on the runner this project is
-tested on.
+Automatic mode allows a CPU-only host.
 
 **Windows and Linux must not feel this**, which is the load-bearing requirement and not
 the speed. Wherever CUDA is in the picture the rules below are the code they replace:
@@ -28,7 +23,9 @@ the part of that comparison a runner can do; the collection-sized part is unmeas
 from __future__ import annotations
 
 import logging
+import os
 import re
+import threading
 from typing import Any, Callable, Sequence, TypeVar
 
 _log = logging.getLogger(__name__)
@@ -48,6 +45,87 @@ CUDA_PROVIDERS = (CUDA_PROVIDER, CPU_PROVIDER)
 COREML_PROVIDERS = (COREML_PROVIDER, CPU_PROVIDER)
 
 T = TypeVar("T")
+
+
+_observation = threading.local()
+managed = False
+_clip: dict[tuple[str, str, str], Any] = {}
+
+
+def clip_bundle(library: Any, model: str, weights: str, device: str) -> Any:
+    key = (model, weights, device)
+    if managed and key in _clip:
+        return _clip[key]
+    result = library.create_model_and_transforms(model, pretrained=weights, device=device)
+    if managed and device in (CPU, CUDA):
+        _clip.clear()
+        _clip[key] = result
+    return result
+
+
+def record(device: str, reason: str = "") -> None:
+    _observation.device = device
+    _observation.reason = reason
+
+
+def reset_observation() -> None:
+    _observation.device = "unknown"
+    _observation.reason = ""
+
+
+def observation() -> tuple[str, str]:
+    return getattr(_observation, "device", "unknown"), getattr(_observation, "reason", "")
+
+
+def bounded_batches(indices: list[int], limit: int, encode: Callable[[list[int]], T],
+                    oom: type[BaseException], budget: list[int] | None = None) -> list[T]:
+    """Retry a failed pure inference once in halves, before publishing any rows."""
+    chunks: list[T] = []
+    for start in range(0, len(indices), limit):
+        block = indices[start:start + limit]
+        try:
+            chunks.append(encode(block))
+            continue
+        except oom:
+            if len(block) < 2 or (budget is not None and not budget[0]):
+                raise
+        # Leave the exception scope to release the failed tensor's traceback.
+        if budget is not None:
+            budget[0] -= 1
+        cut = len(block) // 2
+        _log.warning("CLIP: out of memory. Retrying in two smaller batches.")
+        chunks.extend((encode(block[:cut]), encode(block[cut:])))
+    return chunks
+
+
+def batch_limit(total_bytes: int) -> int:
+    """Conservative upper bound for CLIP when several models share a card."""
+    gib = total_bytes / (1024 ** 3)
+    return 8 if gib <= 6 else 16 if gib <= 8 else 32 if gib <= 12 else 64 if gib <= 16 else 128
+
+
+def intent() -> str:
+    """Process-scoped preference for the optional accelerator."""
+    value = os.getenv("SORTA_DEVICE", "auto").strip().lower()
+    if value not in ("auto", "cpu", "gpu"):
+        raise ValueError("SORTA_DEVICE must be auto, cpu or gpu")
+    return value
+
+
+def validate_faces(app: Any) -> None:
+    if intent() == "cpu":
+        return
+    models = getattr(app, "models", {})
+    if not models and intent() == "gpu":
+        raise RuntimeError("Faces: GPU sessions unavailable")
+    for model in models.values():
+        session = getattr(model, "session", None)
+        if session is None or CUDA_PROVIDER not in session.get_providers():
+            if intent() == "gpu":
+                raise RuntimeError("Faces: CUDA unavailable. Retry with SORTA_DEVICE=cpu.")
+            _log.warning("Faces: CUDA unavailable for a model. Check Doctor.")
+        elif intent() == "gpu":
+            session.disable_fallback()
 
 
 def _mps_available(torch: Any) -> bool:
@@ -82,8 +160,12 @@ def torch_device(torch: Any | None = None) -> str:
     feature is not the place to change what a broken CUDA install does.
     """
     torch = _import_torch() if torch is None else torch
+    if intent() == "cpu":
+        return CPU
     if torch.cuda.is_available():
         return CUDA
+    if intent() == "gpu":
+        raise RuntimeError("PyTorch: CUDA unavailable. Retry with SORTA_DEVICE=cpu.")
     if _mps_available(torch):
         return MPS
     return CPU
@@ -123,7 +205,7 @@ def cuda_provider_available(onnxruntime: Any | None = None) -> bool:
     question from which providers to ask for: a CoreML machine keeps the single-session
     default until somebody measures Metal.
     """
-    return CUDA_PROVIDER in available_providers(onnxruntime)
+    return intent() != "cpu" and CUDA_PROVIDER in available_providers(onnxruntime)
 
 
 def onnx_providers(onnxruntime: Any | None = None) -> list[str]:
@@ -134,7 +216,13 @@ def onnx_providers(onnxruntime: Any | None = None) -> list[str]:
     the requirement. onnxruntime hands such a session the CPU itself, so a CPU-only
     Windows machine must make the same call it made before this module, byte for byte.
     """
+    if intent() == "cpu":
+        return [CPU_PROVIDER]
     available = available_providers(onnxruntime)
+    if intent() == "gpu":
+        if CUDA_PROVIDER not in available:
+            raise RuntimeError("ONNX: CUDA unavailable. Retry with SORTA_DEVICE=cpu.")
+        return [CUDA_PROVIDER]
     if CUDA_PROVIDER in available:
         return list(CUDA_PROVIDERS)
     if COREML_PROVIDER in available:
@@ -181,7 +269,9 @@ class CpuFallback:
     def run(self, work: Callable[[str], T]) -> T:
         """Run `work(device)`, retreating to the CPU once if the accelerator refuses."""
         try:
-            return work(self.device)
+            result = work(self.device)
+            _observation.device = self.device
+            return result
         except Exception as exc:
             if self.device in (CPU, CUDA) or not is_accelerator_failure(exc):
                 raise
@@ -192,7 +282,10 @@ class CpuFallback:
             self.device = CPU
             if self._move is not None:
                 self._move(CPU)
-            return work(CPU)
+            result = work(CPU)
+            _observation.device = CPU
+            _observation.reason = "unsupported operator"
+            return result
 
 
 def describe(torch: Any | None = None, onnxruntime: Any | None = None) -> str:

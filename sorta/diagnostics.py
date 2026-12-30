@@ -34,6 +34,7 @@ import logging
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -554,6 +555,9 @@ def current_gpu_health(*, timeout: float = GPU_PROBE_TIMEOUT_S,
     return gpu_health_out_of_process(timeout=timeout, gpu_present=gpu_present, log=log)
 
 
+last_gpu_observation: tuple[float, bool, bool, bool] | None = None
+
+
 def warn_if_gpu_mismatch(
     health: GpuHealth | None = None, *, log: logging.Logger = _LOG,
     timeout: float = GPU_PROBE_TIMEOUT_S,
@@ -585,6 +589,10 @@ def warn_if_gpu_mismatch(
         if not nvidia_gpu_present():
             return False
         health = current_gpu_health(timeout=timeout, gpu_present=True, log=log)
+    global last_gpu_observation
+    if health is not None:
+        last_gpu_observation = (time.monotonic(), health.torch_cuda_available,
+                                health.ort_has_cuda, health.degraded)
     if health is None or not health.degraded:
         return False
     log.warning(

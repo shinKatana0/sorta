@@ -43,11 +43,7 @@ class ExifData:
 
 
 # --- which exiftool this copy uses (F226) --------------------------------------------
-# PATH first, the 25 MB binary the Windows installer carries second: a machine where
-# somebody installed exiftool on purpose keeps the copy it can update, and the shipped one
-# answers for the machine that has nothing — every machine the installer is FOR. No config
-# key in front of the two. PATH itself is untouched: the command carries an absolute path,
-# so `exiftool` in a shell still means what it did.
+# New installations pin the bundled tool. Legacy manifests keep PATH priority.
 
 # `exiftool -ver` on a healthy binary answers immediately; this bound exists so a wedged
 # one costs a diagnostic pause rather than a hung index.
@@ -73,12 +69,15 @@ def resolve_exiftool(*, which: Callable[[str], str | None] | None = None,
     dependency resolves at CALL time rather than as a default, so a caller can ask the
     question for a machine other than this one; `sorta doctor` does."""
     finder = shutil.which if which is None else which
+    manifest = install.load_manifest() if manifest is None else manifest
+    probe = _starts if runs is None else runs
+    if manifest.get("prefer_bundled_exiftool"):
+        bundled = install.tool_path(manifest, "exiftool")
+        return bundled if bundled and probe(bundled) else None
     on_path = finder("exiftool")
     if on_path:
         return on_path
-    shipped = install.tool_path(
-        install.load_manifest() if manifest is None else manifest, "exiftool")
-    probe = _starts if runs is None else runs
+    shipped = install.tool_path(manifest, "exiftool")
     return shipped if shipped and probe(shipped) else None
 
 

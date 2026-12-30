@@ -222,7 +222,7 @@ class TestPreviewCache(PreviewCacheTestCase):
                 self.assertEqual(got.mode, direct.mode)
             # a cold call must not differ from a warm one — otherwise a pHash would
             # depend on whether the cache happened to be warm
-            self.assertEqual(list(cold.getdata()), list(warm.getdata()))
+            self.assertEqual(list(cold.get_flattened_data()), list(warm.get_flattened_data()))
 
     def test_change_of_file_invalidates_and_returns_new_content(self):
         src = self.root / "a.jpg"
@@ -240,7 +240,7 @@ class TestPreviewCache(PreviewCacheTestCase):
         after = imaging.decode_rgb_preview(src, new_mtime, new_size, max_edge=96)
 
         self.assertEqual(len(self.previews()), 2)  # the old entry is simply never read again
-        self.assertNotEqual(list(before.getdata()), list(after.getdata()))
+        self.assertNotEqual(list(before.get_flattened_data()), list(after.get_flattened_data()))
 
     def test_small_source_is_not_cached(self):
         src = self.root / "small.png"

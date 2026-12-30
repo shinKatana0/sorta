@@ -4,9 +4,7 @@
 
 Sorta helps you find duplicates and organize a photo and video library by place, person or event. Work in a local web app or at the command line. A previous collection run covered 380 GB (38,485 files). This is an example, not a capacity limit.
 
-- **Local by default.** All ML models (faces, scene/text detection) run offline on
-  your machine (GPU recommended). Nothing is uploaded unless you explicitly enable
-  an online provider in the config.
+- Indexing works on CPU. Windows setup and optional models can download packages or weights. Photo analysis runs locally by default.
 - **Sorting preserves file contents.** Sorting *moves* or *copies* files; EXIF is
   never rewritten. With `--copy` the originals stay exactly where they are.
 - **Two ways to use it:** a guided **web UI** (`sorta ui`) or the **CLI**. They wrap
@@ -130,7 +128,7 @@ not a thing it can be told to run.
 
 Sorta's ML backend (faces, CLIP/OCR) needs exactly one hardware profile. `cpu` and
 `gpu` are **mutually exclusive** extras (`tool.uv.conflicts` in `pyproject.toml`) —
-install one, never both. What each combination actually resolves to (from `uv.lock` for 0.7.0):
+install one, never both. What each combination actually resolves to (from `uv.lock` for 0.7.1):
 
 | Extra | What gets installed |
 |---|---|
@@ -1334,15 +1332,8 @@ Classification: 12/12 processed (photo: 11, screenshot: 1)
   get `_1`, `_2`.
 - **Originals untouched with copy/link.** With move, files relocate but content and
   EXIF are unchanged.
-- **Local by default, and there is no way out for a photograph.** Face/scene/text
-  models run on your machine, and **sorta never sends your images anywhere.** That is
-  not a default you have to keep: the cloud naming provider that used to upload a few
-  sample photos per event was **deleted** (F170), and no code capable of sending an
-  image to an outside service is left in the package. The one online provider that
-  remains is **opt‑in** in `config.yaml`: `geo.provider: online` (Nominatim) sends GPS
-  **coordinates**, never images — see [SECURITY.md](../../SECURITY.md) for exactly what
-  it sends. `naming.provider: local_vlm` does put sample frames on the network, but only
-  towards the ollama endpoint you run yourself (`localhost` unless you change it).
+- With the default offline naming settings, Sorta never sends your images to a remote server.
+- Online geocoding sends rounded GPS coordinates to Nominatim. With `naming.provider: local_vlm`, sample frames go to the Ollama server at `naming.vlm_base_url`. A remote address can send photos off your computer. [SECURITY.md](../../SECURITY.md)
 - The web UI binds to `127.0.0.1` only.
 
 ---
@@ -1436,6 +1427,8 @@ Every command takes `-c/--config <path>` (default `config.yaml`) — except
 Three commands that are not part of the pipeline but come up in day‑to‑day use.
 
 ### `sorta doctor`
+
+Run `sorta doctor --full` for offline checks of the media tools and small PyTorch and ONNX calculations. Add `--json` to print only the shareable verdicts. `sorta doctor --json` alone skips the calculations. In Settings, open Doctor and start the check explicitly. Review the report before copying it. Nothing is sent automatically. A successful test does not verify each photo model.
 
 The install/environment check described in §3.5: torch and onnxruntime devices, the
 bundled geo database, the run‑log path and the preview‑cache path. Run it after every
@@ -1915,12 +1908,7 @@ entirely.
 | `naming.vlm_model` | `llava` | The ollama model for that same provider. |
 | `naming.vlm_timeout` | `120` | Timeout of an ollama request, in seconds. |
 
-The cloud naming provider and its three keys (the model, the environment variable with
-the API key, the timeout) were **removed** in F170 — it was the only feature that
-uploaded photographs to an outside service, and deleting it is what turns "your images
-stay here" from a default into a property of the program. A `config.yaml` that still
-selects it keeps working: the run says the provider is gone, lists `template` / `vlm` /
-`local_vlm`, and names events by the template.
+Older configurations that select the discontinued cloud naming service use the template instead. Choose `template`, `vlm` or `local_vlm` in `config.yaml`.
 
 **`features:` — per-frame quality signals (F113, all off by default)**
 
@@ -2476,7 +2464,7 @@ a per-run flag: `--pets`/`--no-pets` on `sorta run` and `sorta junk` (§8).
 
 Use two sample photos from a walk, one with GPS and one without. You can use Sorta without [GeoStack Windows](https://github.com/shinKatana0/GeoStack).
 
-1. Index the folder in Sorta 0.7.0. Filter by event if available and select both photos. Refresh the selection if it has changed.
+1. Index the folder in Sorta. Filter by event if available and select both photos. Refresh the selection if it has changed.
 2. Choose **Export selection to GeoStack → Windows · original references**. Choose **Create a separate collection**, name it Walk, set **Output ZIP file** to a new `GeoStack-collection.zip` and click **Export selected**.
 3. In GeoStack Windows 0.5.6 choose **Open collection** and select the ZIP. Both photos belong to the collection. Only the geotagged photo has a map position. Check both with the GPS filters.
 4. To update, select the existing collection in Sorta, choose a fresh output path and import the new revision. Reopening the same revision does not duplicate entries. A newer revision replaces the previous selection.
@@ -2492,3 +2480,17 @@ For local Android testing only, **Portable · offline previews** suggests `GeoSt
 | `.gscollection` | — | Import | Streamed records and previews |
 
 No export replaces a backup of the originals. Names, GPS coordinates, people and events can identify someone even without the original files. Share only with trusted recipients. Sorta can reuse cached previews. Leave space for the cache, export and imported copy. Streaming reduces the need to read the whole file at once, but device limits still apply.
+
+## Doctor · GPU / CPU
+
+**Which device should I use?** The CPU is sufficient for indexing and duplicate checks. GPU acceleration needs compatible drivers and packages. Set `SORTA_DEVICE` before launch. The default `auto` prefers GPU and reports a switch to CPU where supported. Choose `cpu` for CPU only or `gpu` to stop on a GPU failure. After a failure, close other GPU tasks and retry, or choose CPU for that run.
+
+**How can I check?** Open Doctor in the installation you use. You can cancel the check. For CLI diagnostics run `sorta doctor --full --json`. A successful test covers the operation shown. A provider list alone cannot confirm execution. If both ONNX packages are present, validate a separate profile with one provider package. Preview the support report before sharing. Sorta does not upload it.
+
+**Do I need Qwen?** Only for optional deep analysis with the `vlm` dependencies, compatible Transformers and separate weights. Allow several GB of storage. For cached Qwen2.5-VL-3B-Instruct weights, an isolated environment with `USE_HUB_KERNELS=NO` and `HF_HUB_OFFLINE=1` can run without fetching Hub kernels. Missing weights must be prepared separately.
+
+### Upgrading and recovering files
+
+Before upgrading from 0.7.0, close Sorta and back up originals, `%APPDATA%\sorta` and any external database. Check the unsigned installer against the published SHA-256. Keep Windows protections enabled. Use the same Windows account and installation folder. Verify your language, settings, collection and index before applying changes. Keep the backup for rollback.
+
+Copy to an empty folder first. Move changes the original location. After cancellation or a crash, reopen the same index and check the move journal and both folders. Completed changes may remain. To reverse a batch, review it before using `sorta undo`. Undo can remove copies or links directly. It cannot restore deleted originals. If either file changed or ownership is uncertain, keep both files, compare their contents with your backup and resolve the conflict before retrying.

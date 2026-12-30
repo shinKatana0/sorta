@@ -2769,7 +2769,7 @@ wheels = [
 
 [[package]]
 name = "sorta"
-version = "0.7.0"
+version = "0.7.1"
 source = { editable = "." }
 dependencies = [
     { name = "av" },

@@ -192,7 +192,8 @@ def watched():
 
 
 cfg = load_config(config_path)
-first = ui.build_server(cfg, connect(cfg.database), port=0)
+first_db = connect(cfg.database)
+first = ui.build_server(cfg, first_db, port=0)
 threading.Thread(target=first.serve_forever, daemon=True).start()
 
 seen = {"before": watched()}
@@ -207,6 +208,8 @@ seen["exit"] = tray.main(["--config", config_path, "--port", str(first.server_po
                           "--no-browser", "--no-splash"])
 seen["after"] = watched()
 first.shutdown()
+first.server_close()
+first_db.close()
 
 with open(result_path, "w", encoding="utf-8") as handle:
     json.dump(seen, handle)

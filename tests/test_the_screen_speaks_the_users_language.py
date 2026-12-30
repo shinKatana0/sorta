@@ -217,7 +217,8 @@ def a_fault_of_each_kind() -> list[tuple[BaseException, str]]:
                              "sorter_hash_mismatch", src="/a/x.jpg", dst="/b/x.jpg"),
         sorter.TransferError("dst already exists, overwriting is forbidden: /b/x.jpg",
                              "sorter_dst_exists", dst="/b/x.jpg"),
-        sorter.TransferError("the check after the transfer did not pass: /b/x.jpg",
+        sorter.TransferError("transfer could not be verified. Keep both versions and "
+                             "compare the files before retrying: /b/x.jpg",
                              "sorter_check_failed", dst="/b/x.jpg"),
         sorter.DestinationRefused(
             "the destination does not accept a folder: /b: [Errno 13] Permission denied",

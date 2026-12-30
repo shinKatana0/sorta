@@ -339,7 +339,12 @@ def _publication_lock(db_path: Path) -> Iterator[None]:
                 except OSError as exc:
                     raise ExchangeError("E_BUSY", "E_BUSY") from exc
             try:
-                yield
+                from .recovery import Busy, writer
+                try:
+                    with writer(db_path):
+                        yield
+                except Busy as exc:
+                    raise ExchangeError("E_BUSY", "E_BUSY") from exc
             finally:
                 if sys.platform == "win32":
                     handle.seek(0)

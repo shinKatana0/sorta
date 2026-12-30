@@ -179,9 +179,8 @@ class TestNothingHeavyReachesTheServerProcess(unittest.TestCase):
         self.assertEqual(wire.asked, [],
                          "запуск снова импортирует тяжёлый стек в процесс сервера")
         self.assertEqual(loaded, [])
-        # And the probe really was made: a start-up that quietly stopped asking would
-        # pass the two assertions above by doing nothing.
-        self.assertTrue(run.called)
+        # Only an explicit check may launch a GPU probe.
+        run.assert_not_called()
 
     def test_every_step_of_the_launch_still_ran(self):
         with tripwire(), children(), self.assertLogs("sorta.tray", level="INFO"):
@@ -242,6 +241,7 @@ class TestTheServerAnswersWhileTheProbeRuns(UiServerTestBase):
 
         self.state.expect()
         with without_torch(), children(probe=slow_probe), \
+                mock.patch.object(tray, "warn_if_gpu_mismatch", diagnostics.warn_if_gpu_mismatch), \
                 self.assertLogs("sorta.tray", level="INFO"):
             worker = threading.Thread(target=tray._finish_startup, daemon=True)
             worker.start()

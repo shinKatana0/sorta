@@ -206,7 +206,12 @@ class CachingFeatureClassifier:
     def __call__(self, paths: list[str], prompts: list[str]) -> np.ndarray:
         missing = [p for p in paths if p not in self._cache]
         if missing:
-            for p, feat in zip(missing, self.encode(missing)):
+            encoded = self.encode(missing)
+            if len(encoded) != len(missing) or any(
+                    f is not None and (f.ndim != 1 or not f.size or not np.isfinite(f).all())
+                    for f in encoded):
+                raise ValueError("invalid CLIP features")
+            for p, feat in zip(missing, encoded):
                 if feat is not None:
                     self._cache[p] = feat
         zero = np.zeros(len(prompts), dtype=np.float32)
@@ -215,6 +220,8 @@ class CachingFeatureClassifier:
         if valid_idx:
             feats = np.stack([self._cache[paths[i]] for i in valid_idx])
             probs = self.score(feats, prompts)
+            if probs.shape != (len(valid_idx), len(prompts)) or not np.isfinite(probs).all():
+                raise ValueError("invalid CLIP scores")
             for j, i in enumerate(valid_idx):
                 rows[i] = probs[j]
         return np.stack(rows)
@@ -244,15 +251,18 @@ def clip_classifier(s: NamingSettings) -> Classifier:  # pragma: no cover — ML
     """
     from concurrent.futures import ThreadPoolExecutor
 
+    from .recovery import current
+    if (worker := current.get()) is not None:
+        return worker.build(clip_classifier, s)
+
     import open_clip
     import pillow_heif
     import torch
 
     pillow_heif.register_heif_opener()  # so CLIP reads HEIC/HEIF (iPhone)
     device = accel.torch_device(torch)  # F214: CUDA -> MPS -> CPU, chosen in one place
-    model, _, preprocess = open_clip.create_model_and_transforms(
-        s.clip_model, pretrained=s.clip_pretrained, device=device
-    )
+    model, _, preprocess = accel.clip_bundle(
+        open_clip, s.clip_model, s.clip_pretrained, device)
     tokenizer = open_clip.get_tokenizer(s.clip_model)
     model.eval()
 
@@ -297,17 +307,27 @@ def clip_classifier(s: NamingSettings) -> Classifier:  # pragma: no cover — ML
 
     fallback = accel.CpuFallback(device, _to_cpu, what="landmarks: clip")
 
+    retry_budget = [0 if accel.managed else 4]
+
     def encode(image_paths: list[str]) -> list[np.ndarray | None]:
         tensors = list(_pool.map(_load, image_paths))  # parallel decode
         results: list[np.ndarray | None] = [None] * len(image_paths)
         valid = [i for i, t in enumerate(tensors) if t is not None]
         if valid:
             def run(on_device: str) -> np.ndarray:
-                batch = torch.stack([tensors[i] for i in valid]).to(on_device)
-                with torch.no_grad():
-                    feats = model.encode_image(batch)  # the whole batch in one call
-                    feats /= feats.norm(dim=-1, keepdim=True)
-                return feats.cpu().numpy()
+                def encode_block(block: list[int]) -> np.ndarray:
+                    batch = torch.stack([tensors[i] for i in block]).to(on_device)
+                    with torch.no_grad():
+                        feats = model.encode_image(batch)
+                        feats /= feats.norm(dim=-1, keepdim=True)
+                    return feats.cpu().numpy()
+
+                if on_device != "cuda":
+                    return encode_block(valid)
+                memory = torch.cuda.get_device_properties(on_device).total_memory
+                parts = accel.bounded_batches(valid, accel.batch_limit(memory), encode_block,
+                                              torch.cuda.OutOfMemoryError, retry_budget)
+                return parts[0] if len(parts) == 1 else np.concatenate(parts)
 
             feats_np = fallback.run(run)
             for j, i in enumerate(valid):

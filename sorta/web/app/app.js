@@ -1730,6 +1730,11 @@
       selector: person || query,
       selection: searchSelection,
     });
+    var label = document.getElementById("search-device");
+    label.textContent = "";
+    if (query && !person) fetch("/api/doctor").then(function (r) { return r.json(); })
+      .then(function (s) { if (query === searchQuery) label.textContent = executionLabel(s.last.search); })
+      .catch(function () {});
   }
 
   // F189: the other answer, never gone. A string can be both a name and a word, and the
@@ -3521,12 +3526,31 @@
     return I18N.process_error_prefix + text;
   }
 
+  function executionLabel(last) {
+    var msg = {
+      en: ["Last computation", "GPU memory exhausted. Continuing on CPU.", "Accelerator failed. Continuing on CPU.", "Paused. Retry or restart with SORTA_DEVICE=cpu.", "Busy. Retry later."],
+      ru: ["Последнее вычисление", "Не хватило видеопамяти. Продолжаем на CPU.", "Сбой ускорителя. Продолжаем на CPU.", "Пауза. Повторите или запустите с SORTA_DEVICE=cpu.", "Занято. Повторите позже."],
+      ja: ["前回の計算", "GPU メモリ不足のため CPU で続行します。", "加速処理に失敗したため CPU で続行します。", "中断しました。再試行するか SORTA_DEVICE=cpu で起動してください。", "使用中です。後で再試行してください。"]
+    }[document.documentElement.lang];
+    if (!last || !msg) return "";
+    if (last.busy) return msg[4];
+    if (last.reason && last.device === "unknown") return msg[3];
+    if (last.device === "cpu" && last.reason) return msg[last.reason === "oom" ? 1 : 2];
+    return last.device === "unknown" ? "" : msg[0] + " · " + last.device.toUpperCase();
+  }
+
   function renderProcessStatus(data) {
+    var recent = Object.keys(data.execution || {}).filter(function (name) {
+      return name !== "search" && executionLabel(data.execution[name]);
+    }).pop();
+    document.getElementById("process-device").textContent = executionLabel(
+      data.error === "E_BUSY" ? {busy:true} : recent && data.execution[recent]);
     var startBtn = document.getElementById("process-start-btn");
     var cancelBtn = document.getElementById("process-cancel-btn");
     var bar = document.getElementById("process-progress");
     var statusEl = document.getElementById("process-status");
     processRunning = !!data.running;
+    document.getElementById("cpu-once").disabled = processRunning;
     startBtn.disabled = processRunning;
     updateProcessInputsDisabled();
     updateBusyControlsDisabled();  // layout and «начать заново» while a run is going
@@ -3606,7 +3630,7 @@
   }
 
   function pollProcessStatus() {
-    fetch("/api/process/status")
+    fetch("/api/process/status?execution=1")
       .then(function (r) { return r.json(); })
       .then(function (data) {
         renderProcessStatus(data);
@@ -3643,6 +3667,7 @@
     var landmarks = document.getElementById("process-landmarks-checkbox").checked;
     currentProcessStages = filterProcessStages(faces, events, landmarks);
     postJson("/api/process", {
+      cpu_once: document.getElementById("cpu-once").checked,
       source_dir: path, deep: deep, geo_online: geoOnline, faces: faces, events: events,
       landmarks: landmarks, pets: pets, pets_verify: petsVerify,
       // F161: sent explicitly like the four above — an unticked box has to force the
@@ -3668,6 +3693,7 @@
         if (resp.relocate) showRelocateOffer(resp.relocate.old_prefix);
         return;
       }
+      document.getElementById("cpu-once").checked = false;
       relocateOfferedByStart = false;
       if (processPollTimer) clearTimeout(processPollTimer);
       pollProcessStatus();
@@ -6847,6 +6873,84 @@
     }).then(function (r) { return r.json(); });
   }
 
+  (function doctorPanel() {
+    var labels = {
+      en: ["Run checks", "Cancel", "Support report · English", "Copy", "Checking", "No recent check", "Busy. Try again later.", "Check finished", "Check interrupted", "s ago", "Details", "Copied", "Needs attention"],
+      ru: ["Проверить", "Отменить", "Отчёт для поддержки · EN", "Скопировать", "Проверка", "Нет свежих данных", "Программа занята. Повторите позже.", "Проверка завершена", "Проверка прервана", "с назад", "Подробности", "Скопировано", "Требует внимания"],
+      ja: ["診断を開始", "キャンセル", "サポート用レポート（英語）", "コピー", "診断中", "最近の診断なし", "処理中です。後でもう一度お試しください。", "診断が完了しました", "診断が中断されました", "秒前", "詳細", "コピーしました", "要確認"]
+    }[document.documentElement.lang];
+    var panel = document.getElementById("doctor-box");
+    if (!panel || !labels) return;
+    function el(name) { return document.getElementById("doctor-" + name); }
+    ["run", "stop", "preview", "copy"].forEach(function (name, i) { el(name).textContent = labels[i]; });
+    el("detail").textContent = labels[10];
+    el("save").textContent = {en:"Save JSON",ru:"Сохранить JSON",ja:"JSON を保存"}[document.documentElement.lang];
+    el("save").onclick = function () {
+      var link = document.createElement("a");
+      link.download = "sorta-doctor.json";
+      link.href = URL.createObjectURL(new Blob([el("text").textContent], {type:"application/json"}));
+      link.click();
+      setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
+    };
+    var timer, currentJob, seq = 0;
+    function update(action) {
+      var id = ++seq;
+      clearTimeout(timer);
+      var request = action ? postJson("/api/doctor/" + action, {job:currentJob}) :
+        fetch("/api/doctor").then(function (r) { return r.json(); });
+      request.then(function (data) {
+        if (id !== seq) return;
+        currentJob = data.job;
+        var active = data.state === "running", checks = data.checks || {};
+        var attention = Object.values(checks).some(function (v) { return /mixed|failed|fallback|mismatch/.test(v); });
+        var label = {running:4, unknown:5, stale:5, busy:6, done:attention ? 12 : 7}[data.state] || 8;
+        el("status").textContent = labels[label] + (active ? " · " + Object.keys(checks).length + "/" + data.total :
+          data.age ? " · " + data.age + " " + labels[9] : "");
+        el("open").textContent = !active && attention ? "Doctor · " + labels[12] : "Doctor";
+        if (!active && label === 5) checks = {};
+        el("run").disabled = active;
+        el("stop").hidden = !active;
+        el("devices").textContent = (data.policy || "") + " · " + (checks.driver || labels[5]) + " · " + ["torch", "onnx"].filter(function (k) { return checks[k]; })
+          .map(function (k) { return k + " · " + checks[k]; }).join(" / ");
+        el("rows").textContent = Object.keys(checks).map(function (k) { return k + "  " + checks[k]; }).join("\n");
+        Object.keys(data.last || {}).forEach(function (name) {
+          var s = data.last[name];
+          el("rows").textContent += "\n" + name + " · " + s.device + " · " + s.seconds + " s" +
+            (s.rate == null ? "" : " · " + s.rate + "/s") + " " + s.reason;
+        });
+        if (data.observed && typeof data.observed.age === "number") {
+          el("rows").textContent += "\nCUDA · " + data.observed.age + " " + labels[9] +
+            "\nPyTorch " + (data.observed.torch_cuda ? "✓" : "—") +
+            " · ONNX " + (data.observed.ort_cuda ? "✓" : "—");
+        }
+        if (data.local && data.local.python) {
+          el("rows").textContent += "\n" + JSON.stringify(data.local, null, 2);
+        }
+        el("text").textContent = JSON.stringify(data.support || checks, null, 2);
+        el("save").disabled = active || !Object.keys(checks).length;
+        el("copy").disabled = active || !Object.keys(checks).length;
+        if (active && !panel.hidden) timer = setTimeout(function () { update(""); }, 500);
+      }).catch(function () { el("status").textContent = labels[8]; el("run").disabled = false; });
+    }
+    ["open", "warning"].forEach(function (name) {
+      el(name).onclick = function () {
+        panel.hidden = false;
+        toggleSettingsPanel(false);
+        el("run").focus();
+        update("");
+      };
+    });
+    el("close").onclick = function () { panel.hidden = true; clearTimeout(timer); };
+    el("run").onclick = function () {
+      el("copy").textContent = labels[3];
+      el("share").open = false;
+      update("start");
+    };
+    el("stop").onclick = function () { update("cancel"); };
+    el("copy").onclick = function () {
+      navigator.clipboard.writeText(el("text").textContent).then(function () { el("copy").textContent = labels[11]; });
+    };
+  })();
   var currentGroups = [];
 
   function groupFileIds(g) {

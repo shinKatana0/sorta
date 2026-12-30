@@ -291,6 +291,282 @@ class TestSanitize(unittest.TestCase):
 
 
 class TestTransfer(SorterTestBase):
+    def test_interrupted_copy_does_not_claim_identical_foreign_file(self):
+        self.add_file("unique.jpg")
+
+        def interrupt(src, dst, *args, **kwargs):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+            raise KeyboardInterrupt
+
+        with patch("sorta.sorter._transfer", side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True, copy=True)
+        for _ in range(2):
+            stats = undo(self.conn)
+            self.assertEqual(len(stats.stray), 1)
+            self.assertEqual(Path(stats.stray[0]).read_bytes(), b"data")
+
+    def test_undo_keeps_last_copy(self):
+        fid = self.add_file("unique.jpg")
+        report = plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True, copy=True)
+        Path(self.path_of(fid)).unlink()
+        stats = undo(self.conn, report.batch_id)
+        self.assertEqual(stats.failed, 1)
+        self.assertEqual(Path(stats.stray[0]).read_bytes(), b"data")
+
+    def test_move_undo_keeps_replaced_destination(self):
+        self.add_file("unique.jpg")
+        report = plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True)
+        dst = Path(self.conn.execute("SELECT dst FROM moves").fetchone()[0])
+        dst.write_bytes(b"other")
+        self.assertEqual(undo(self.conn, report.batch_id).failed, 1)
+        self.assertEqual(dst.read_bytes(), b"other")
+
+    def test_cross_volume_move_rechecks_source_before_removal(self):
+        from sorta import sorter
+
+        src = self.write_file("race.jpg", b"mine")
+        dst = self.dest / "race.jpg"
+        original = sorter._copy_and_verify
+
+        def race(*args):
+            original(*args)
+            src.write_bytes(b"edit")
+
+        with patch("sorta.sorter.os.rename", side_effect=OSError()), \
+                patch("sorta.sorter.os.link", side_effect=OSError()), \
+                patch("sorta.sorter._copy_and_verify", side_effect=race):
+            with self.assertRaises(TransferError):
+                _transfer(src, dst)
+        self.assertEqual(dst.read_bytes(), b"mine")
+        self.assertEqual(src.read_bytes(), b"edit")
+
+    def test_move_undo_preserves_identical_replacement(self):
+        self.add_file("same.jpg")
+        report = plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True)
+        dst = Path(self.conn.execute("SELECT dst FROM moves").fetchone()[0])
+        dst.rename(dst.with_suffix(".original"))
+        dst.write_bytes(b"data")
+        for _ in range(2):
+            stats = undo(self.conn, report.batch_id)
+            self.assertEqual(stats.failed, 1)
+            self.assertEqual(stats.stray, [str(dst)])
+            self.assertEqual(dst.read_bytes(), b"data")
+
+    def test_move_undo_rechecks_after_initial_digest(self):
+        self.add_file("unique.jpg")
+        report = plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True)
+        src, dst = map(Path, self.conn.execute("SELECT src, dst FROM moves").fetchone())
+
+        def race(*args, **kwargs):
+            dst.write_bytes(b"edit")
+            return _transfer(*args, **kwargs)
+
+        with patch("sorta.sorter._transfer", side_effect=race):
+            self.assertEqual(undo(self.conn, report.batch_id).failed, 1)
+        self.assertEqual(dst.read_bytes(), b"edit")
+        self.assertFalse(src.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows handle-based rename")
+    def test_forward_move_rejects_replacement_after_journaling(self):
+        self.add_file("unique.jpg")
+
+        def replace(src, dst, *args, **kwargs):
+            src.rename(src.with_suffix(".original"))
+            src.write_bytes(b"data")
+            return _transfer(src, dst, *args, **kwargs)
+
+        with patch("sorta.sorter._transfer", side_effect=replace):
+            report = plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True)
+        self.assertEqual(report.failed, 1)
+        src, dst = map(Path, self.conn.execute("SELECT src, dst FROM moves").fetchone())
+        self.assertFalse(dst.exists())
+        self.assertEqual(src.read_bytes(), b"data")
+        self.assertEqual(src.with_suffix(".original").read_bytes(), b"data")
+
+    def test_missing_target_does_not_confirm_a_replaced_or_changed_source(self):
+        self.add_file("unique.jpg")
+        with patch("sorta.sorter._transfer", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True)
+        src, dst, batch = self.conn.execute("SELECT src, dst, batch_id FROM moves").fetchone()
+        original = Path(src)
+        self.assertFalse(Path(dst).exists())
+        original.write_bytes(b"edit")
+        self.assertEqual(undo(self.conn, batch).failed, 1)
+        self.assertEqual(original.read_bytes(), b"edit")
+        original.rename(original.with_suffix(".saved"))
+        original.write_bytes(b"data")
+        for _ in range(2):
+            stats = undo(self.conn, batch)
+            self.assertEqual(stats.failed, 1)
+            self.assertEqual(stats.stray, [src])
+            self.assertEqual(original.read_bytes(), b"data")
+            self.assertEqual(self.conn.execute("SELECT status FROM moves").fetchone()[0], "planned")
+        self.assertEqual(self.conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_undo_missing_both_never_claims_success(self):
+        self.add_file("unique.jpg")
+        with patch("sorta.sorter._transfer", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True)
+        src, batch = self.conn.execute("SELECT src, batch_id FROM moves").fetchone()
+        Path(src).rename(Path(src).with_suffix(".saved"))
+        self.assertEqual(undo(self.conn, batch).missing, 1)
+        self.assertEqual(self.conn.execute("SELECT status FROM moves").fetchone()[0], "planned")
+
+    def test_reverse_move_interrupted_after_rename(self):
+        self.add_file("unique.jpg")
+        report = plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True)
+        src, dst = map(Path, self.conn.execute("SELECT src, dst FROM moves").fetchone())
+        with patch("sorta.sorter._finish_restore", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                undo(self.conn, report.batch_id)
+        self.assertFalse(dst.exists())
+        self.assertEqual(src.read_bytes(), b"data")
+        self.assertEqual(undo(self.conn, report.batch_id).undone, 1)
+        self.assertEqual(undo(self.conn, report.batch_id).undone, 0)
+        self.assertEqual(self.conn.execute("SELECT path FROM files").fetchone()[0], str(src))
+        self.assertEqual(self.conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_interrupted_move_recovery(self):
+        from sorta import sorter
+
+        self.add_file("写真.jpg")
+        with patch("sorta.sorter._restore_windows", side_effect=OSError(18, "different device", None, 17)), \
+                patch("sorta.sorter.os.link", side_effect=OSError()), \
+                patch.object(sorter, "_remove_verified", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True)
+        src, dst, batch = self.conn.execute("SELECT src, dst, batch_id FROM moves").fetchone()
+        self.assertEqual(Path(src).read_bytes(), Path(dst).read_bytes())
+        self.assertEqual(undo(self.conn, batch).undone, 1)
+        self.assertEqual(undo(self.conn, batch).undone, 0)
+        self.assertFalse(Path(dst).exists())
+        self.assertEqual(Path(src).read_bytes(), b"data")
+        self.assertEqual(self.conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertEqual(self.conn.execute("SELECT status FROM moves").fetchone()[0], "undone")
+
+    def test_interrupted_move_cannot_lose_ownership_on_retry(self):
+        from sorta import sorter
+
+        self.add_file("transfer.jpg")
+        with patch("sorta.sorter._restore_windows", side_effect=OSError(18, "different device", None, 17)), \
+                patch("sorta.sorter.os.link", side_effect=OSError()), \
+                patch.object(sorter, "_remove_verified", side_effect=PermissionError()):
+            report = plan_and_sort(self.cfg, self.conn, "city", self.dest, apply=True)
+        self.assertEqual(report.failed, 1)
+        src, dst = map(Path, self.conn.execute("SELECT src, dst FROM moves").fetchone())
+        src.write_bytes(b"edit")
+        self.assertEqual(undo(self.conn, report.batch_id).failed, 1)
+        src.write_bytes(b"data")
+        dst.rename(dst.with_suffix(".bak"))
+        dst.write_bytes(b"data")
+        for _ in range(2):
+            stats = undo(self.conn, report.batch_id)
+            self.assertEqual(stats.stray, [str(dst)])
+            self.assertEqual(dst.read_bytes(), b"data")
+            self.assertEqual(src.read_bytes(), b"data")
+            self.assertEqual(self.conn.execute("SELECT status FROM moves").fetchone()[0], "planned")
+
+    def test_move_detects_replacement_after_copy(self):
+        from sorta import sorter
+
+        src = self.write_file("race.jpg", b"mine")
+        dst = self.dest / "race.jpg"
+        original = sorter._copy_and_verify
+
+        def race(*args):
+            identity = original(*args)
+            sorter._publish_rename(src, src.with_suffix(".bak"))
+            src.write_bytes(b"mine")
+            return identity
+
+        with patch("sorta.sorter.os.rename", side_effect=OSError()), \
+                patch("sorta.sorter.os.link", side_effect=OSError()), \
+                patch("sorta.sorter._copy_and_verify", side_effect=race):
+            with self.assertRaises(TransferError):
+                _transfer(src, dst)
+        self.assertEqual(dst.read_bytes(), b"mine")
+        self.assertEqual(src.read_bytes(), b"mine")
+
+    def test_move_denies_last_moment_edit_on_windows(self):
+        import os
+
+        from sorta import sorter
+
+        src = self.write_file("race.jpg", b"mine")
+        dst = self.dest / "race.jpg"
+        original = sorter._dispose
+        attempts = []
+
+        def race(fd, path):
+            if os.name == "nt":
+                for protected in (src, dst):
+                    with self.assertRaises(OSError):
+                        protected.write_bytes(b"edit")
+                    with self.assertRaises(OSError):
+                        protected.unlink()
+            attempts.append(path)
+            original(fd, path)
+
+        with patch("sorta.sorter.os.rename", side_effect=OSError()), \
+                patch("sorta.sorter.os.link", side_effect=OSError()), \
+                patch("sorta.sorter._dispose", side_effect=race):
+            _transfer(src, dst)
+        self.assertIn(sorter._fs(src), attempts)
+        self.assertFalse(src.exists())
+        self.assertEqual(dst.read_bytes(), b"mine")
+
+    def test_source_modified_during_cross_volume_copy(self):
+        import shutil
+
+        src = self.write_file("race.jpg", b"mine")
+        dst = self.dest / "race.jpg"
+        original = shutil.copyfileobj
+
+        def race(*args):
+            original(*args)
+            src.write_bytes(b"edit")
+
+        with patch("sorta.sorter.os.rename", side_effect=OSError()), \
+                patch("sorta.sorter.os.link", side_effect=OSError()), \
+                patch("sorta.sorter.shutil.copyfileobj", side_effect=race):
+            with self.assertRaises(TransferError):
+                _transfer(src, dst)
+        self.assertEqual(src.read_bytes(), b"edit")
+        self.assertEqual(dst.read_bytes(), b"mine")
+
+    def test_collision_at_publish(self):
+        import shutil
+
+        src = self.write_file("race.jpg", b"mine")
+        dst = self.dest / "race.jpg"
+        original = shutil.copyfileobj
+
+        def race(*args):
+            dst.write_bytes(b"other")
+            original(*args)
+
+        with patch("sorta.sorter.shutil.copyfileobj", side_effect=race):
+            with self.assertRaises(TransferError):
+                _transfer(src, dst, copy=True)
+        self.assertEqual(dst.read_bytes(), b"other")
+        self.assertEqual(src.read_bytes(), b"mine")
+        self.assertEqual(list(self.dest.glob("*.part")), [])
+
+    def test_disk_full_does_not_publish(self):
+        src = self.write_file("full.jpg", b"mine")
+        dst = self.dest / "full.jpg"
+        with patch("sorta.sorter.shutil.copyfileobj", side_effect=OSError(28, "disk full")):
+            with self.assertRaises(TransferError):
+                _transfer(src, dst, copy=True)
+        self.assertFalse(dst.exists())
+        self.assertEqual(src.read_bytes(), b"mine")
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+
     def test_rename_fast_path(self):
         src = self.write_file("a.jpg", b"hello")
         dst = self.dest / "a.jpg"

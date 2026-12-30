@@ -49,7 +49,17 @@ AppVersion={#Version}
 AppPublisher={#AppPublisher}
 AppPublisherURL={#AppUrl}
 AppSupportURL={#AppUrl}/issues
+#if Version == "0.7.1rc1"
+VersionInfoVersion=0.7.1.1
+VersionInfoProductVersion=0.7.1.1
+VersionInfoTextVersion={#Version}
+#elif Version == "0.7.1"
+VersionInfoVersion=0.7.1.2
+VersionInfoProductVersion=0.7.1.2
+VersionInfoTextVersion={#Version}
+#else
 VersionInfoVersion={#Version}
+#endif
 ; Per-user by default: {autopf} under `lowest` is %LOCALAPPDATA%\Programs, which is
 ; what the user guide documents. An installer that asked for administrator rights to
 ; sort somebody's photographs would be asking for something it does not need.
@@ -84,6 +94,19 @@ Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 ; a shortcut whose working directory does not exist starts in C:\Windows\system32 and
 ; writes the index there.
 Name: "{userappdata}\sorta"
+
+[InstallDelete]
+#if Version == "0.7.1"
+Type: filesandordirs; Name: "{app}\lib\sorta-0.7.1rc1.dist-info"
+; Only superseded runtime files from the 0.7.0 and RC1 inventories.
+Type: filesandordirs; Name: "{app}\python\Lib\site-packages\pip-26.2.1.dist-info"
+Type: files; Name: "{app}\python\Lib\ensurepip\_bundled\pip-26.2.1-py3-none-any.whl"
+Type: files; Name: "{app}\python\Lib\site-packages\pip\_internal\exceptions.py"
+Type: files; Name: "{app}\python\Lib\site-packages\pip\_vendor\rich\_cell_widths.py"
+#endif
+#if (Version == "0.7.1rc1") || (Version == "0.7.1")
+Type: filesandordirs; Name: "{app}\lib\sorta-0.7.0.dist-info"
+#endif
 
 [Files]
 ; The payload as it was staged: the interpreter, `lib`, uv.exe, exiftool, the icon,

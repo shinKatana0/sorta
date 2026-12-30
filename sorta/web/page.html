@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="{{lang}}"><head><meta charset="utf-8">
-<title>Sorta UI</title>
+<title>Sorta UI 0.7.1</title>
 <style>
 {{style}}</style></head><body>
 <div class="header-bar">
@@ -196,6 +196,7 @@ a1.7 1.7 0 0 0-1.56 1z"/></svg>
 <span class="process-toggle-hint" id="process-download-list"></span>
 </div>
 <div id="env-memory-warning" class="env-warning" style="display:none"></div>
+<label><input id="cpu-once" type="checkbox"> {{process_cpu_once}}</label>
 <div class="process-actions">
 <button type="button" id="process-start-btn" class="btn btn-primary">{{process_start_button}}</button>
 <button type="button" id="process-cancel-btn" class="btn btn-ghost process-cancel-btn" style="display:none">{{process_cancel_button}}</button>
@@ -205,6 +206,7 @@ a1.7 1.7 0 0 0-1.56 1z"/></svg>
 </div>
 </div>
 <progress id="process-progress" class="process-progress" max="0" value="0" style="display:none"></progress>
+<div id="process-device" role="status"></div>
 <div id="process-phase" class="process-phase" style="display:none"></div>
 <div id="process-download-status" class="process-phase" style="display:none"></div>
 <div id="process-stages" class="stage-summary" style="display:none">
@@ -244,7 +246,7 @@ a1.7 1.7 0 0 0-1.56 1z"/></svg>
 <div id="process-summary" class="process-summary"></div>
 <div id="process-skipped-notes" class="env-warning" style="display:none"></div>
 <div id="process-deep-fallback" class="env-warning" style="display:none"></div>
-<div id="env-cpu-warning" class="env-warning" style="display:none">⚠ {{env_cpu_warning}} {{tier_add_hint}}</div>
+<div id="env-cpu-warning" class="env-warning" style="display:none">⚠ {{env_cpu_warning}} {{tier_add_hint}} <button id="doctor-warning">Doctor</button></div>
 <div class="cache-block" id="cache-block">
 <div class="cache-head">
 <span class="step-title">{{cache_title}}</span>
@@ -367,7 +369,7 @@ a1.7 1.7 0 0 0-1.56 1z"/></svg>
 <span class="settings-head">{{settings_title}}</span>
 <button type="button" id="settings-close-btn" class="btn btn-ghost btn-sm">{{settings_close_button}}</button>
 </div>
-<aside class="settings-side">
+<aside class="settings-side"><button class="btn" id="doctor-open">Doctor</button>
 <div class="settings-block">
 <div class="settings-head">{{settings_title}}</div>
 <span class="process-toggle-hint">{{settings_hint}}</span>
@@ -476,6 +478,7 @@ a1.7 1.7 0 0 0-1.56 1z"/></svg>
 <div id="tab-search" class="slice-panel">
 <p id="search-kind-hint" class="process-intro">{{search_ranking_hint}}</p>
 <div id="search-other" class="album-controls"></div>
+<div id="search-device" role="status"></div>
 <div id="search-album" class="album-controls"></div>
 <button type="button" id="exchange-select-person" class="btn btn-ghost btn-sm" hidden>{{exchange_select_person}}</button>
 <span id="exchange-select-person-status" role="status"></span>
@@ -682,6 +685,13 @@ a1.7 1.7 0 0 0-1.56 1z"/></svg>
 <span id="lightbox-restore-status"></span>
 </div>
 </div>
+<section id="doctor-box" hidden style="position:fixed;right:1rem;bottom:1rem;z-index:10000;box-sizing:border-box;overflow-wrap:anywhere;width:min(380px,90vw);max-height:70vh;overflow:auto;background:Canvas;color:CanvasText;padding:16px;border:1px solid;border-radius:12px;box-shadow:0 6px 24px #0003">
+<button id="doctor-close" aria-label="Close Doctor" style="float:right">×</button><strong>Sorta Doctor</strong>
+<p id="doctor-status" role="status"></p><p id="doctor-devices"></p>
+<button class="btn btn-primary" id="doctor-run"></button> <button id="doctor-stop" hidden></button>
+<details><summary id="doctor-detail"></summary><pre style="white-space:pre-wrap" id="doctor-rows"></pre></details>
+<details id="doctor-share"><summary id="doctor-preview"></summary><pre style="white-space:pre-wrap" id="doctor-text"></pre><button id="doctor-copy"></button> <button id="doctor-save"></button></details>
+</section>
 <script>window.I18N = {{i18n_json}};</script>
 <script>window.VIDEO_FRAMES = {{video_frames}};</script>
 <script>

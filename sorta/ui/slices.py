@@ -1209,16 +1209,50 @@ class _LazyTextEncoder:
 
     def __init__(self, cfg: Config) -> None:
         self._cfg = cfg
+        import weakref
+
+        from ..recovery import Worker
+        self._worker = Worker()
+        self._worker.idle_seconds = 120
+        self._model: Any = None
+        weakref.finalize(self, self._worker.close)
         self._encoder: TextEncoder | None = None
         self._lock = threading.Lock()
 
     def __call__(self, texts: Sequence[str]) -> Any:
         with self._lock:
+            selected = search_index_model(self._cfg)
+            if self._model != selected:
+                self._worker.close()
+                self._encoder = None
+                self._model = selected
             if self._encoder is None:
                 # F141: the SEARCH model's text tower — a query has to land in the space
                 # the stored vectors live in, and since F141 that space is not the
                 # classification model's.
-                self._encoder = text_encoder(search_index_settings(
-                    naming_settings(self._cfg), search_index_model(self._cfg)))
+                from ..recovery import current
+                token = current.set(self._worker)
+                try:
+                    self._encoder = text_encoder(search_index_settings(
+                        naming_settings(self._cfg), search_index_model(self._cfg)))
+                finally:
+                    current.reset(token)
             encoder = self._encoder
-        return encoder(texts)
+        from .. import accel
+        from ..doctor import job
+        accel.reset_observation()
+        import time
+
+        from ..recovery import Interrupted
+        began = time.monotonic()
+        try:
+            result = encoder(texts)
+        except Interrupted as exc:
+            with job.lock:
+                job.last["search"] = dict(device="unknown", reason=str(exc), seconds=0, at=int(time.time()))
+            raise
+        device, reason = accel.observation()
+        with job.lock:
+            job.last["search"] = dict(device=device, reason=reason, at=int(time.time()),
+                                      seconds=round(time.monotonic() - began, 3))
+        return result

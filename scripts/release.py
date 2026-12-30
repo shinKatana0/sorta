@@ -27,7 +27,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parent.parent
-_SEMVER = r"[0-9]+\.[0-9]+\.[0-9]+"
+_SEMVER = r"[0-9]+\.[0-9]+\.[0-9]+(?:rc[0-9]+)?"
 
 
 def _pyproject() -> str:

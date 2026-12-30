@@ -36,7 +36,11 @@ sorta-install.json   what was shipped, in paths relative to itself
 interpreter it was created from, so it cannot be built here and installed there, while a
 target tree records nothing at all and is found by one `.pth` file.
 
-## exiftool is bundled, and why
+## Bundled ExifTool
+
+When the installation manifest selects the bundled ExifTool, Doctor and metadata
+processing look for that copy first. An independent CLI installation can resolve
+a different executable. Run diagnostics in the installation you actually use.
 
 Without it the metadata reader falls back to Pillow, which reads JPEG/PNG/TIFF/WEBP and
 no video — an iPhone library then arrives with no dates and no GPS, which is precisely
@@ -241,7 +245,7 @@ Silent removal retains settings and caches. Interactive removal offers separate 
 
 ## Windows media libraries
 
-The Windows 0.7.0 installer uses controlled wheels for PyAV and pillow-heif
+The Windows installer uses controlled wheels for PyAV and pillow-heif
 and a separate image-only build of OpenCV. A standard dependency resolution
 alone does not reproduce these binaries. Install the approved wheels in a
 fresh staging tree. Never merge them over the recorded files of older builds.
@@ -264,3 +268,14 @@ python scripts/verify_windows_media.py LIB --av AV_WHEEL AV_SHA256 --heif HEIF_W
 
 Recheck the extracted installer independently. A different wheel digest needs
 a new review of the build inputs and the installed native libraries.
+
+## Reproducing the 0.7.1 Windows runtime
+
+Use the [Astral CPython build for Windows x64](https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz)
+with SHA-256 `8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932`.
+Stage the python directory without bytecode. Retain the Python license, pip notices,
+the uv management marker and the build identifier 20261215. Apply the same three
+MSVC libraries, sitecustomize.py and relative _sorta_lib.pth as in build_installer.py.
+Confirm Python 3.13.18 and pip 26.3.1. Use the controlled multimedia wheels described
+above and verify the inventory before invoking Inno Setup. The installer removes
+only the obsolete package metadata and runtime files listed in its upgrade section.

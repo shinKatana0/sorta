@@ -447,6 +447,21 @@ _CLI_STRINGS: dict[str, dict[Lang, str]] = {
         "ja": "合計: {n}",
     },
     # run
+    "cli.run.busy": {
+        "ru": "Индекс или ускоритель занят. Повторите позже.",
+        "en": "The index or accelerator is busy. Retry later.",
+        "ja": "索引またはアクセラレータが使用中です。後で再試行してください。",
+    },
+    "cli.run.interrupted": {
+        "ru": "Вычисление прервано. Повторите или запустите с SORTA_DEVICE=cpu.",
+        "en": "Computation stopped. Retry or run with SORTA_DEVICE=cpu.",
+        "ja": "計算が中断しました。再試行するか SORTA_DEVICE=cpu で起動してください。",
+    },
+    "cli.run.degraded": {
+        "ru": "Продолжаем на CPU. Причина — {reason}.",
+        "en": "Continuing on CPU. Reason — {reason}.",
+        "ja": "CPU で続行します。理由 — {reason}。",
+    },
     "cli.run.no_source": {
         "ru": "не задан источник: укажите --src <каталог> или заполните "
               "'sources' в config.yaml",

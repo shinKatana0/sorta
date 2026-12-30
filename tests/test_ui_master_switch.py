@@ -331,7 +331,7 @@ class TestEveryWriteRouteIsAccountedFor(unittest.TestCase):
         self.assertEqual(
             ui._BUSY_EXEMPT_ROUTES,
             {"/api/process/cancel", "/api/sort/cancel", "/api/undo/cancel",
-             "/api/browse", "/api/exchange/cancel"})
+             "/api/browse", "/api/exchange/cancel", "/api/doctor/cancel"})
 
     def test_the_two_halves_of_the_guard_do_not_overlap(self):
         self.assertEqual(ui._BUSY_SELF_GUARDED_ROUTES & ui._BUSY_GUARDED_ROUTES, set())
@@ -365,6 +365,7 @@ _BODIES: dict[str, object] = {
     "/api/saved-slices/pin": {"name": "mountains", "query": "mountains"},
     "/api/saved-slices/unpin": {"slice": "children"},
     "/api/saved-slices/move": {"slice": "children", "delta": 1},
+    "/api/doctor/start": {},
     "/api/process": {"source_dir": "."},
     "/api/process/rerun-optional": {"faces": True},
     "/api/process/reset": {},

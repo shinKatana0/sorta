@@ -369,6 +369,12 @@ def run_install(command: Sequence[str]) -> int:
     would be hiding something a person is reading.
     """
     try:
+        if os.name == "nt" and "--target" in command:
+            from .profiles import staged
+            try:
+                return staged(command)
+            except Exception:
+                return 1
         return int(launch.run(command, check=False).returncode)
     except OSError:  # no uv on this machine, no permission to run it
         return 1
