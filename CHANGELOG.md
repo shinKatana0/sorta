@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.7.1] - Unreleased
+## [0.7.1]
 
 - Check CPU and GPU operation with Doctor, cancel a check and review the local JSON report before sharing.
 - Select an inference device and retry after a worker failure. GPU-only runs stop on failure.
@@ -3664,7 +3664,9 @@ First public release — the MVP is feature-complete and CI is green.
   never modified.
 - **Trilingual** UI and folder names (en/ru/ja); default UI language English.
 
-[Unreleased]: https://github.com/shinKatana0/sorta/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/shinKatana0/sorta/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/shinKatana0/sorta/releases/tag/v0.7.1
+[0.7.0]: https://github.com/shinKatana0/sorta/releases/tag/v0.7.0
 [0.6.0]: https://github.com/shinKatana0/sorta/releases/tag/v0.6.0
 [0.5.1]: https://github.com/shinKatana0/sorta/releases/tag/v0.5.1
 [0.5.0]: https://github.com/shinKatana0/sorta/releases/tag/v0.5.0
