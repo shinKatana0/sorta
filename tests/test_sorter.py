@@ -578,7 +578,8 @@ class TestTransfer(SorterTestBase):
     def test_cross_device_copy_verify_delete(self):
         src = self.write_file("b.jpg", b"cross-device")
         dst = self.dest / "b.jpg"
-        with patch("sorta.sorter.os.rename", side_effect=OSError("cross-device")):
+        operation = "rename" if os.name == "nt" else "link"
+        with patch.object(os, operation, side_effect=OSError("cross-device")):
             _transfer(src, dst)
         self.assertTrue(dst.exists())
         self.assertFalse(src.exists())
@@ -587,12 +588,15 @@ class TestTransfer(SorterTestBase):
     def test_cross_device_hash_mismatch_cleans_up(self):
         src = self.write_file("c.jpg", b"content")
         dst = self.dest / "c.jpg"
-        with patch("sorta.sorter.os.rename", side_effect=OSError("cross-device")), \
+        operation = "rename" if os.name == "nt" else "link"
+        with patch.object(os, operation, side_effect=OSError("cross-device")), \
              patch("sorta.sorter.file_hash", return_value=("deadbeef", "blake3")):
             with self.assertRaises(TransferError):
                 _transfer(src, dst, src_hash="cafebabe")
         self.assertFalse(dst.exists())
         self.assertTrue(src.exists())  # src untouched on a verification failure
+        self.assertEqual(src.read_bytes(), b"content")
+        self.assertFalse(list(dst.parent.glob(".sorta-*.part")))
 
     def test_never_overwrites_existing_dst(self):
         src = self.write_file("d.jpg", b"new")

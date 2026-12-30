@@ -1,8 +1,9 @@
 {
-  "file": "sorta-0.7.0-setup.exe",
-  "bytes": 312007224,
-  "sha256": "20baca4349068239a4b2dd336a5efd4fcdb9d12670ec4ac605ab11985eaf263c",
-  "inventory": "1e853318f3c96fab87234186eae42ab4021928c51ff4aad5927e2e9b00f9517d",
-  "count": 35166,
-  "readme": "89e7713fe43f50500453f5c7bed356c533ba0effa1746756122faac11d0bd859"
+ "file": "sorta-0.7.1-setup.exe",
+ "bytes": 312269633,
+ "sha256": "b3a80818cca4f81195789390eac12f813613e855d85d3a02d7378600997aff34",
+ "inventory": "ac0fe6ea43f53052f2f3de74f7961eaccf49b67ef1f18209bb9e47c3c14bdb9b",
+ "count": 35207,
+ "readme": "20b53e4502e62753459b4712ea10ec091f606085d972caec6b58f58e74e7764b",
+ "commit": "0b97448ca6c6f24a8f8fb7ed66924058f8537c57"
 }
